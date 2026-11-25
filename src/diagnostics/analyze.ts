@@ -404,7 +404,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
         const availability = getAddonAvailability(addon, environment.minecraftVersion, environment.skriptVersion);
         if (availability.compatible) {
           add(line, "warning", "addon", `\`${hit.sample}\` 문법은 ${addon.name} 애드온이 필요합니다.`, {
-            tip: `${addon.description} 확장(애드온) 관리에서 ${addon.name}를 추가하면 이 경고가 사라지고 자동완성에도 나타납니다.`,
+            tip: `${addon.description} 확장(애드온) 관리에서 ${addon.name}를 추가하면 이 경고가 사라지고 자동완성에도 나타납니다.${hit.documentation ? `\n${hit.documentation}` : ""}`,
             addonId,
             addonName: addon.name,
             fix: { kind: "add-addon", addonId, addonName: addon.name, label: `${addon.name} 추가` }
@@ -416,7 +416,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
             "addon",
             `\`${hit.sample}\` 문법은 ${addon.name} 애드온이 필요하지만, 지금 버전 조합과 호환되지 않습니다.`,
             {
-              tip: `${addon.name}: ${availability.reasons.join(" · ")}. MC/Skript 버전을 바꾸면 추가할 수 있습니다.`,
+              tip: `${addon.name}: ${availability.reasons.join(" · ")}. MC/Skript 버전을 바꾸면 추가할 수 있습니다.${hit.documentation ? `\n${hit.documentation}` : ""}`,
               addonId,
               addonName: addon.name
             }

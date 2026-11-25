@@ -27,7 +27,7 @@ import { PROJECT_CONFIG_FILE, type NewProjectSpec, type RecentProject } from "./
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { usePersistentState } from "./lib/usePersistentState";
 import { defaultEditorSettings, sanitizeEditorSettings, type EditorSettings } from "./settings/types";
-import { setAddonFixHandler, setCompletionEnvironment } from "./skriptLanguage";
+import { setAddonFixHandler, setCompletionDocuments, setCompletionProject } from "./skriptLanguage";
 import { useTheme } from "./theme/ThemeProvider";
 import {
   createExampleWorkspace,
@@ -127,9 +127,18 @@ export function App() {
     setCursor({ line: 1, column: 1 });
   }, [activePath]);
 
+  // 프로젝트 버전·애드온과 열린 파일들을 자동완성 공급자에게 넘깁니다.
+  // 공급자는 후보를 만들 때 이 값을 읽으므로, 설정을 바꿔도 에디터를 다시 열 필요가 없습니다.
   useEffect(() => {
-    setCompletionEnvironment(environment?.addons ?? []);
+    setCompletionProject(environment);
   }, [environment]);
+
+  useEffect(() => {
+    setCompletionDocuments(
+      tabs.map((tab) => ({ path: tab.path, name: tab.name, content: tab.content })),
+      activePath
+    );
+  }, [tabs, activePath]);
 
   const remember = useCallback((state: WorkspaceState, name: string, env: EnvironmentConfig) => {
     if (state.kind === "memory") {

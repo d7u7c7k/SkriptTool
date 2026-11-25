@@ -1,0 +1,490 @@
+import { findAddonPackage, getAddonAvailability, type EnvironmentConfig } from "../../catalog";
+import { addonSnippetsFor } from "../../catalog/addonSnippets";
+import { coreSnippets } from "../../catalog/snippets";
+import {
+  inVersionRange,
+  plainSnippetText,
+  resolveSnippet,
+  type ResolvedSnippet,
+  type SnippetDefinition
+} from "../../catalog/snippetTypes";
+import {
+  extractSymbols,
+  measureIndent,
+  symbolsAtCursor,
+  type CompletionDocument,
+  type FunctionSymbol,
+  type SymbolIndex,
+  type VariableSymbol
+} from "./symbols";
+
+/**
+ * 자동완성 후보를 만드는 순수 로직.
+ * Monaco 를 모르는 값(문자열·숫자)만 다루므로 node 로 그대로 시험할 수 있습니다.
+ */
+
+export type CompletionKind = "variable" | "global" | "function" | "command" | "option" | "snippet" | "addon";
+
+export type CompletionCandidate = {
+  label: string;
+  kind: CompletionKind;
+  detail: string;
+  /** 설명 패널에 그대로 넣는 Markdown */
+  documentation: string;
+  insertText: string;
+  /** insertText 가 Monaco 스니펫 문법(${1:...})을 쓰는지 */
+  isSnippet: boolean;
+  /** 이 열(1부터)부터 지우고 insertText 를 넣습니다. */
+  replaceFromColumn: number;
+  /** 목록 입력 필터에 쓸 문자열 (없으면 label) */
+  filterText?: string;
+  sortText: string;
+};
+
+export type CompletionInput = {
+  environment: EnvironmentConfig | null;
+  documents: CompletionDocument[];
+  activePath: string | null;
+  /** 커서 줄 (1부터) */
+  line: number;
+  /** 커서 열 (1부터, 커서 바로 앞까지가 linePrefix) */
+  column: number;
+  linePrefix: string;
+  word: string;
+  wordStartColumn: number;
+  /** 커서 바로 뒤 글자. `{` 자동 닫힘으로 `}` 가 이미 있으면 그대로 씁니다. */
+  nextChar?: string;
+};
+
+const GROUP_LABELS: Record<SnippetDefinition["group"], string> = {
+  event: "이벤트",
+  structure: "구조",
+  condition: "조건",
+  effect: "효과",
+  pattern: "패턴"
+};
+
+/** 프로젝트 환경이 없을 때는 최신 표기를 고릅니다. */
+const FALLBACK_SKRIPT_VERSION = "99.0.0";
+
+/** Monaco 스니펫 문법을 사람이 읽는 글자로 바꿉니다 (설명·미리보기용). */
+export const placeholderPlain = plainSnippetText;
+
+/**
+ * 입력 중인 줄이 스니펫을 통째로 바꿔야 하는지 판단해 시작 열을 돌려줍니다.
+ * "on " 을 친 뒤 `on join` 을 고르면 "on on join:" 이 되지 않도록 이미 친 키워드까지 지웁니다.
+ */
+export function replacementStartColumn(
+  linePrefix: string,
+  insertText: string,
+  wordStartColumn: number
+): number {
+  const indent = linePrefix.length - linePrefix.trimStart().length;
+  const typed = linePrefix.slice(indent);
+  if (!typed) {
+    return wordStartColumn;
+  }
+  const firstLine = placeholderPlain(insertText.split("\n")[0]).trimEnd().toLowerCase();
+  if (firstLine.startsWith(typed.toLowerCase())) {
+    return indent + 1;
+  }
+  return wordStartColumn;
+}
+
+export type CompletionMode = "variable" | "option" | "snippet";
+
+/** 줄 앞부분만 보고 지금 어떤 종류의 후보를 보여 줄지 정합니다. */
+export function completionMode(linePrefix: string): CompletionMode {
+  const brace = /\{[^{}]*$/.exec(linePrefix);
+  if (!brace) {
+    return "snippet";
+  }
+  const inside = linePrefix.slice(brace.index + 1);
+  return inside.startsWith("@") ? "option" : "variable";
+}
+
+function variableDocumentation(variable: VariableSymbol): string {
+  const where = `처음 쓰인 곳: \`${variable.file} ${variable.line}행\``;
+  if (variable.scope === "local") {
+    return [
+      `**{${variable.name}}** · 지역 변수`,
+      "이 트리거(또는 함수) 안에서만 사는 값입니다. 트리거가 끝나면 사라지고, 같은 이름을 다른 트리거에서 써도 서로 영향을 주지 않아 초보자에게 안전합니다.",
+      where
+    ].join("\n\n");
+  }
+  const listNote = variable.isList ? "\n\n`::` 뒤의 키로 여러 값을 한 이름에 담는 목록 변수입니다." : "";
+  return [
+    `**{${variable.name}}** · 전역 변수`,
+    `모든 트리거가 함께 쓰고 variables.csv 에 저장되어 서버를 재시작해도 남습니다. 이 트리거 안에서만 쓸 값이라면 \`{_${variable.base}}\` 처럼 지역 변수를 쓰세요.${listNote}`,
+    where
+  ].join("\n\n");
+}
+
+function functionLabel(symbol: FunctionSymbol): string {
+  if (symbol.params.length === 0) {
+    return `${symbol.name}()`;
+  }
+  return `${symbol.name}(${symbol.params.map((param) => param.name).join(", ")})`;
+}
+
+function functionInsert(symbol: FunctionSymbol): string {
+  if (symbol.params.length === 0) {
+    return `${symbol.name}()`;
+  }
+  const args = symbol.params.map((param, index) => `\${${index + 1}:${param.name}}`).join(", ");
+  return `${symbol.name}(${args})`;
+}
+
+function functionDocumentation(symbol: FunctionSymbol): string {
+  const params =
+    symbol.params.length > 0
+      ? symbol.params
+          .map(
+            (param) =>
+              `- \`${param.name}\`${param.type ? ` : ${param.type}` : ""}${
+                param.defaultValue ? ` (기본값 ${param.defaultValue})` : ""
+              }`
+          )
+          .join("\n")
+      : "- 매개변수 없음";
+  return [
+    `**function ${symbol.name}** · 이 워크스페이스에서 정의한 함수`,
+    `매개변수\n${params}`,
+    `정의된 곳: \`${symbol.file} ${symbol.line}행\``
+  ].join("\n\n");
+}
+
+function snippetDocumentation(resolved: ResolvedSnippet): string {
+  const { definition, variant, compatibility } = resolved;
+  const addon = definition.addon ? findAddonPackage(definition.addon) : undefined;
+  const parts = [definition.documentation];
+  if (compatibility) {
+    parts.push(`> ${compatibility}`);
+  }
+  if (variant.note) {
+    parts.push(`*${variant.note}*`);
+  }
+  parts.push(["```skript", placeholderPlain(variant.insert), "```"].join("\n"));
+  if (addon) {
+    parts.push(`이 문법은 **${addon.name}** 확장이 프로젝트에 추가되어 있을 때만 동작합니다.`);
+  }
+  return parts.join("\n\n");
+}
+
+function snippetDetail(resolved: ResolvedSnippet, addonName?: string): string {
+  const { definition, variant, legacy } = resolved;
+  const parts = [addonName ? `확장 · ${addonName}` : GROUP_LABELS[definition.group], definition.summary];
+  if (variant.note) {
+    parts.push(variant.note);
+  }
+  if (legacy) {
+    parts.push("구버전 호환 표기");
+  }
+  return parts.join(" · ");
+}
+
+/** 들여쓴 블록 안에서 넣을 때 둘째 줄부터 현재 들여쓰기를 붙입니다. */
+function applyIndent(insert: string, indentText: string): string {
+  if (!indentText) {
+    return insert;
+  }
+  return insert
+    .split("\n")
+    .map((line, index) => (index === 0 || !line.trim() ? line : `${indentText}${line}`))
+    .join("\n");
+}
+
+type SnippetCandidateOptions = {
+  where: "root" | "body";
+  skriptVersion: string;
+  environment: EnvironmentConfig | null;
+  indentText: string;
+};
+
+function snippetCandidates(
+  definitions: SnippetDefinition[],
+  options: SnippetCandidateOptions,
+  addonName?: string
+): CompletionCandidate[] {
+  const candidates: CompletionCandidate[] = [];
+
+  for (const definition of definitions) {
+    if (definition.where !== "any" && definition.where !== options.where) {
+      continue;
+    }
+    const environment = options.environment;
+    if (environment && !inVersionRange(environment.minecraftVersion, definition.minecraft)) {
+      continue;
+    }
+    const resolved = resolveSnippet(definition, options.skriptVersion);
+    if (!resolved) {
+      continue;
+    }
+    candidates.push({
+      label: resolved.variant.label,
+      kind: addonName ? "addon" : "snippet",
+      detail: snippetDetail(resolved, addonName),
+      documentation: snippetDocumentation(resolved),
+      insertText: applyIndent(resolved.variant.insert, options.indentText),
+      isSnippet: true,
+      replaceFromColumn: 1,
+      filterText: resolved.variant.label,
+      sortText: `${
+        (addonName ? 3000 : 2000) + (definition.order ?? 500)
+      }${resolved.variant.label.toLowerCase()}`
+    });
+  }
+
+  return candidates;
+}
+
+type BraceInsertOptions = {
+  /** `{` 자동 닫힘이 있어 `}` 가 이미 있는지 */
+  autoClosed: boolean;
+  replaceFromColumn: number;
+};
+
+function templateCandidates(options: BraceInsertOptions, includeGlobal: boolean): CompletionCandidate[] {
+  const candidates: CompletionCandidate[] = [
+    {
+      label: "{_지역변수}",
+      kind: "variable",
+      detail: "지역 변수 — 이 트리거가 끝나면 사라집니다",
+      documentation:
+        "**{_이름}**\n\n이 트리거/함수 안에서만 쓰는 값입니다. 같은 이름을 다른 트리거에서 써도 서로 영향을 주지 않아 초보자에게 안전합니다.",
+      insertText: options.autoClosed ? "_${1:이름}" : "{_${1:이름\\}}",
+      isSnippet: true,
+      replaceFromColumn: options.replaceFromColumn,
+      filterText: "_",
+      sortText: "0zz-지역"
+    },
+    {
+      label: "{@옵션}",
+      kind: "option",
+      detail: "options 블록의 값",
+      documentation: "**{@이름}**\n\n파일 위 `options:` 블록에서 정한 값을 그대로 가져옵니다.",
+      insertText: options.autoClosed ? "@${1:이름}" : "{@${1:이름\\}}",
+      isSnippet: true,
+      replaceFromColumn: options.replaceFromColumn,
+      filterText: "@",
+      sortText: "1zz-옵션"
+    }
+  ];
+  if (includeGlobal) {
+    candidates.splice(1, 0, {
+      label: "{전역변수}",
+      kind: "global",
+      detail: "전역 변수 — 서버 재시작 후에도 유지",
+      documentation:
+        "**{이름}**\n\n모든 트리거가 공유하고 variables.csv 에 저장됩니다. 꼭 오래 남겨야 할 값에만 쓰세요.",
+      insertText: options.autoClosed ? "${1:이름}" : "{${1:이름\\}}",
+      isSnippet: true,
+      replaceFromColumn: options.replaceFromColumn,
+      filterText: "이름",
+      sortText: "1zz-전역"
+    });
+  }
+  return candidates;
+}
+
+/** 변수/옵션 후보. `{` 자동 닫힘이 있으면 안쪽만 채우고, 없으면 중괄호까지 넣습니다. */
+function variableCandidates(
+  index: SymbolIndex,
+  input: CompletionInput,
+  mode: CompletionMode
+): CompletionCandidate[] {
+  const symbols = symbolsAtCursor(index, input.activePath, input.line);
+  const braceColumn = input.linePrefix.lastIndexOf("{") + 1;
+  const autoClosed = input.nextChar === "}";
+  const options: BraceInsertOptions = {
+    autoClosed,
+    replaceFromColumn: autoClosed ? braceColumn + 1 : braceColumn
+  };
+  const candidates: CompletionCandidate[] = [];
+
+  if (mode === "variable") {
+    for (const variable of [...symbols.localVariables, ...symbols.globalVariables]) {
+      const isLocal = variable.scope === "local";
+      const insertText = variable.isList
+        ? autoClosed
+          ? `${variable.base}::${'${1:key}'}`
+          : `{${variable.base}::${'${1:key\\}'}}`
+        : autoClosed
+          ? variable.name
+          : `{${variable.name}}`;
+      candidates.push({
+        label: `{${variable.base}${variable.isList ? "::*" : ""}}`,
+        kind: isLocal ? "variable" : "global",
+        detail: `${isLocal ? "지역 변수 · 현재 트리거" : "전역 변수"} · ${variable.file} ${variable.line}행`,
+        documentation: variableDocumentation(variable),
+        insertText,
+        isSnippet: variable.isList,
+        replaceFromColumn: options.replaceFromColumn,
+        filterText: variable.base,
+        sortText: `${isLocal ? "0" : "1"}${variable.base.toLowerCase()}`
+      });
+    }
+  }
+
+  for (const option of symbols.options) {
+    candidates.push({
+      label: `{@${option.key}}`,
+      kind: "option",
+      detail: `옵션 · 값: ${option.value || "(빈 값)"} · ${option.file} ${option.line}행`,
+      documentation: [
+        `**{@${option.key}}** · options 옵션`,
+        "파일 위 `options:` 블록에서 정한 값을 그대로 가져옵니다. 값을 바꾸려면 options 블록 한 곳만 고치면 됩니다.",
+        `값: \`${option.value || "(빈 값)"}\`\n\n정의된 곳: \`${option.file} ${option.line}행\``
+      ].join("\n\n"),
+      insertText: autoClosed ? `@${option.key}` : `{@${option.key}}`,
+      isSnippet: false,
+      replaceFromColumn: options.replaceFromColumn,
+      filterText: option.key,
+      sortText: `1${option.key.toLowerCase()}`
+    });
+  }
+
+  // 아직 아무 변수도 없을 때도 형태를 알려 주는 기본 후보는 남깁니다.
+  candidates.push(...templateCandidates(options, mode === "variable"));
+
+  return candidates;
+}
+
+/**
+ * 커서 자리의 자동완성 후보 전체를 만듭니다.
+ * - `{`·`{@` 뒤에서는 이 파일/트리거의 변수·옵션
+ * - 들여쓰기 0에서는 트리거·명령어·함수 같은 구조 스니펫
+ * - 블록 안에서는 효과·조건·패턴 스니펫과 이 워크스페이스의 함수
+ * - 프로젝트에 추가된 애드온의 문법만, 지금 MC/Skript 버전에 맞는 표기만
+ */
+export function buildCompletionCandidates(input: CompletionInput): CompletionCandidate[] {
+  const mode = completionMode(input.linePrefix);
+  const index = extractSymbols(input.documents);
+
+  if (mode === "variable" || mode === "option") {
+    return dedupe(variableCandidates(index, input, mode));
+  }
+
+  const environment = input.environment;
+  const skriptVersion = environment?.skriptVersion ?? FALLBACK_SKRIPT_VERSION;
+  const indent = measureIndent(input.linePrefix);
+  const indentText = input.linePrefix.slice(0, indent);
+  const where: "root" | "body" = indent === 0 ? "root" : "body";
+  const symbols = symbolsAtCursor(index, input.activePath, input.line);
+  const candidates: CompletionCandidate[] = [];
+
+  // 워크스페이스에서 뽑은 함수 (정의 위치와 매개변수를 함께 보여 줍니다)
+  for (const symbol of symbols.functions) {
+    candidates.push({
+      label: functionLabel(symbol),
+      kind: "function",
+      detail: `함수 · ${symbol.file} ${symbol.line}행`,
+      documentation: functionDocumentation(symbol),
+      insertText: functionInsert(symbol),
+      isSnippet: symbol.params.length > 0,
+      replaceFromColumn: input.wordStartColumn,
+      filterText: symbol.name,
+      sortText: `1${symbol.name.toLowerCase()}`
+    });
+  }
+
+  // 들여쓰기 0에서는 이 워크스페이스가 가진 명령어도 보여 줍니다.
+  if (where === "root") {
+    for (const command of symbols.commands) {
+      candidates.push({
+        label: `/${command.name}`,
+        kind: "command",
+        detail: `이 워크스페이스의 명령어 · ${command.file} ${command.line}행`,
+        documentation: `**/${command.name}**\n\n이 워크스페이스에서 정의한 명령어입니다. 같은 이름을 두 번 정의하면 서버는 마지막 정의만 남기니 주의하세요.\n\n정의된 곳: \`${command.file} ${command.line}행\``,
+        insertText: command.name,
+        isSnippet: false,
+        replaceFromColumn: input.wordStartColumn,
+        filterText: command.name,
+        sortText: `4${command.name.toLowerCase()}`
+      });
+    }
+  }
+
+  // 코어 스니펫
+  candidates.push(
+    ...snippetCandidates(coreSnippets, { where, skriptVersion, environment, indentText })
+  );
+
+  // 프로젝트에 추가된 애드온 스니펫 (지금 버전 조합과 호환되는 애드온만)
+  if (environment) {
+    for (const addonId of environment.addons) {
+      const addon = findAddonPackage(addonId);
+      if (!addon) {
+        continue;
+      }
+      if (!getAddonAvailability(addon, environment.minecraftVersion, environment.skriptVersion).compatible) {
+        continue;
+      }
+      candidates.push(
+        ...snippetCandidates(addonSnippetsFor(addonId), { where, skriptVersion, environment, indentText }, addon.name)
+      );
+    }
+  }
+
+  // 줄 앞부분에 맞춰 스니펫이 줄 전체를 바꿔야 하면 그 시작 열로 맞춥니다.
+  for (const candidate of candidates) {
+    if (!candidate.isSnippet || candidate.kind === "function") {
+      continue;
+    }
+    candidate.replaceFromColumn = replacementStartColumn(
+      input.linePrefix,
+      placeholderPlain(candidate.insertText.split("\n")[0]),
+      input.wordStartColumn
+    );
+  }
+
+  return dedupe(candidates);
+}
+
+/** 같은 라벨이 겹치면 먼저 온 후보를 남깁니다. */
+function dedupe(candidates: CompletionCandidate[]): CompletionCandidate[] {
+  const seen = new Set<string>();
+  const result: CompletionCandidate[] = [];
+  for (const candidate of candidates) {
+    const key = `${candidate.kind}:${candidate.label}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(candidate);
+  }
+  return result;
+}
+
+/**
+ * 단어 위에 마우스를 올렸을 때 보여 줄 설명 (함수·변수·옵션).
+ * 자동완성과 같은 인덱스를 쓰므로 "여기서 부르는 함수가 어디에 정의됐는지"가 바로 보입니다.
+ */
+export function hoverForWord(
+  index: SymbolIndex,
+  activePath: string | null,
+  line: number,
+  word: string
+): string | null {
+  const lower = word.toLowerCase();
+  if (!lower) {
+    return null;
+  }
+  const symbols = symbolsAtCursor(index, activePath, line);
+  const fn = symbols.functions.find((symbol) => symbol.name.toLowerCase() === lower);
+  if (fn) {
+    return functionDocumentation(fn);
+  }
+  const bare = lower.replace(/^_/, "");
+  const variable = [...symbols.localVariables, ...symbols.globalVariables].find(
+    (symbol) => symbol.base.toLowerCase().replace(/^_/, "") === bare
+  );
+  if (variable) {
+    return variableDocumentation(variable);
+  }
+  const option = symbols.options.find((symbol) => symbol.key.toLowerCase() === lower.replace(/^@/, ""));
+  if (option) {
+    return `**{@${option.key}}** · options 옵션\n\n값: \`${option.value || "(빈 값)"}\`\n\n정의된 곳: \`${option.file} ${option.line}행\``;
+  }
+  return null;
+}
