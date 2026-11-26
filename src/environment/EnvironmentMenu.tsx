@@ -14,11 +14,19 @@ type Props = {
   onChange: (environment: EnvironmentConfig, note: string) => void;
   onOpenAddons: () => void;
   onOpenLibrary: () => void;
+  /** 단축키로 열 때 값을 올려 줍니다. 바뀔 때마다 메뉴가 열립니다. */
+  openToken?: number;
 };
 
-export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLibrary }: Props) {
+export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLibrary, openToken = 0 }: Props) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (openToken > 0) {
+      setOpen(true);
+    }
+  }, [openToken]);
 
   useEffect(() => {
     if (!open) {

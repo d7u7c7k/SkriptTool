@@ -22,5 +22,18 @@ contextBridge.exposeInMainWorld("skriptApi", {
     sync: (targetMcVersion: string | null) => ipcRenderer.invoke("mcLibrary:sync", targetMcVersion),
     pickPack: () => ipcRenderer.invoke("mcLibrary:pickPack"),
     removeVersion: (versionKey: string) => ipcRenderer.invoke("mcLibrary:removeVersion", versionKey)
+  },
+  updater: {
+    getVersion: () => ipcRenderer.invoke("update:getVersion"),
+    check: () => ipcRenderer.invoke("update:check"),
+    download: () => ipcRenderer.invoke("update:download"),
+    install: () => ipcRenderer.invoke("update:install"),
+    onStatus: (callback: (status: unknown) => void) => {
+      const listener = (_event: unknown, status: unknown) => callback(status);
+      ipcRenderer.on("update:status", listener);
+      return () => {
+        ipcRenderer.removeListener("update:status", listener);
+      };
+    }
   }
 });

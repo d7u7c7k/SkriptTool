@@ -1,9 +1,11 @@
-import { Check, Palette, RotateCcw, Save, X } from "lucide-react";
+import { Check, Palette, RefreshCw, RotateCcw, Save, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { fontChoices } from "../theme/presets";
 import { useTheme } from "../theme/ThemeProvider";
 import type { ThemeColors } from "../theme/types";
 import { McLibrarySection } from "./McLibrarySection";
+import { ShortcutSection } from "./ShortcutSection";
+import type { ShortcutBinding } from "./shortcuts";
 import type { EditorSettings } from "./types";
 
 type Props = {
@@ -11,11 +13,18 @@ type Props = {
   onClose: () => void;
   settings: EditorSettings;
   onSettingsChange: (settings: EditorSettings) => void;
+  shortcuts: ShortcutBinding[];
+  onShortcutsChange: (shortcuts: ShortcutBinding[]) => void;
   onStatus: (message: string) => void;
   /** 현재 프로젝트 MC 버전 (공용 리소스 라이브러리 연결 기준) */
   minecraftVersion?: string | null;
   /** 열릴 때 바로 보여 줄 섹션 */
   focusSection?: "library" | null;
+  /** package.json 버전 (vite define) */
+  appVersion: string;
+  /** 자동 업데이트 상태 — 설치형 앱이 아니면 idle/disabled */
+  updateState: string;
+  onCheckUpdates: () => void;
 };
 
 const colorFields: Array<{ key: keyof ThemeColors; label: string }> = [
@@ -32,14 +41,40 @@ function safeColor(value: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#000000";
 }
 
+function updateStateLabel(state: string): string {
+  switch (state) {
+    case "checking":
+      return "새 버전 확인 중…";
+    case "available":
+      return "새 버전이 있습니다";
+    case "downloading":
+      return "다운로드 중";
+    case "downloaded":
+      return "재시작하면 설치됩니다";
+    case "not-available":
+      return "최신 버전입니다";
+    case "disabled":
+      return "개발 모드에서는 자동 업데이트가 비활성화됩니다";
+    case "error":
+      return "업데이트 확인 실패";
+    default:
+      return "자동 업데이트";
+  }
+}
+
 export function SettingsPanel({
   open,
   onClose,
   settings,
   onSettingsChange,
+  shortcuts,
+  onShortcutsChange,
   onStatus,
   minecraftVersion = null,
-  focusSection = null
+  focusSection = null,
+  appVersion,
+  updateState,
+  onCheckUpdates
 }: Props) {
   const { theme, presets, activeId, custom, selectPreset, updateCustom, startCustomFrom, resetCustom, commitCustom } = useTheme();
   const libraryRef = useRef<HTMLElement>(null);
@@ -283,6 +318,24 @@ export function SettingsPanel({
           </section>
 
           <McLibrarySection minecraftVersion={minecraftVersion} onStatus={onStatus} sectionRef={libraryRef} />
+
+          <ShortcutSection shortcuts={shortcuts} onChange={onShortcutsChange} onStatus={onStatus} />
+
+          <section className="settings-section">
+            <div className="settings-section-head">
+              <h3>앱 버전 · 업데이트</h3>
+              <span>{updateStateLabel(updateState)}</span>
+            </div>
+            <div className="settings-inline">
+              <span className="settings-version">SkriptTool v{appVersion}</span>
+              <button className="mini-btn" onClick={onCheckUpdates}>
+                <RefreshCw size={12} /> 업데이트 확인
+              </button>
+              <span className="settings-update-hint">
+                설치형(setup.exe) 앱은 시작할 때 GitHub Releases의 새 버전을 스스로 확인합니다.
+              </span>
+            </div>
+          </section>
 
           <div className="settings-save-row">
             <span className="settings-save-hint">변경 사항은 자동 저장됩니다. 아래 버튼은 커스텀 테마를 확정합니다.</span>

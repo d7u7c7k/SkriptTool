@@ -3,6 +3,7 @@ import {
   Boxes,
   FilePlus2,
   Folder,
+  GraduationCap,
   House,
   ListTree,
   PanelLeft,
@@ -26,9 +27,21 @@ import { newProjectMainScript } from "./project/template";
 import { PROJECT_CONFIG_FILE, type NewProjectSpec, type RecentProject } from "./project/types";
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { usePersistentState } from "./lib/usePersistentState";
+import {
+  comboFromEvent,
+  comboMatchesEvent,
+  defaultShortcutBindings,
+  insertSnippet,
+  sanitizeShortcutBindings,
+  type ShortcutBinding,
+  type ShortcutToolId
+} from "./settings/shortcuts";
 import { defaultEditorSettings, sanitizeEditorSettings, type EditorSettings } from "./settings/types";
 import { setAddonFixHandler, setCompletionDocuments, setCompletionProject } from "./skriptLanguage";
 import { useTheme } from "./theme/ThemeProvider";
+import { TutorialView } from "./tutorial/TutorialView";
+import { UpdateBanner } from "./updates/UpdateBanner";
+import { useUpdater } from "./updates/useUpdater";
 import {
   createExampleWorkspace,
   createMemoryProject,
@@ -76,6 +89,9 @@ export function App() {
   const [focusAddonId, setFocusAddonId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<"library" | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
+  const [environmentMenuToken, setEnvironmentMenuToken] = useState(0);
 
   const openSettings = useCallback((section: "library" | null = null) => {
     setSettingsSection(section);
@@ -87,6 +103,20 @@ export function App() {
     defaultEditorSettings,
     normalizeSettings
   );
+
+  const [shortcuts, setShortcuts] = usePersistentState<ShortcutBinding[]>(
+    "skripttool.shortcuts.v1",
+    defaultShortcutBindings,
+    sanitizeShortcutBindings
+  );
+
+  const {
+    version: appVersion,
+    status: updateStatus,
+    check: checkUpdates,
+    download: downloadUpdate,
+    install: installUpdate
+  } = useUpdater();
 
   const {
     workspace,
@@ -357,6 +387,117 @@ export function App() {
     goHome();
   }, [goHome, hasDirtyTabs]);
 
+  /** 단축키 액션 중 '도구 열기'를 실행합니다. */
+  const runToolShortcut = useCallback(
+    (tool: ShortcutToolId) => {
+      switch (tool) {
+        case "toggle-inspector":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 코드 흐름 패널을 쓸 수 있습니다.");
+            return;
+          }
+          setInspectorOpen((value) => !value);
+          return;
+        case "toggle-sidebar":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 파일 목록을 쓸 수 있습니다.");
+            return;
+          }
+          setSidebarOpen((value) => !value);
+          return;
+        case "open-settings":
+          openSettings(null);
+          return;
+        case "open-tutorial":
+          setTutorialOpen(true);
+          return;
+        case "open-environment":
+          if (!environment) {
+            setStatus("프로젝트를 열면 환경(MC/Skript/애드온) 메뉴를 쓸 수 있습니다.");
+            return;
+          }
+          setEnvironmentMenuToken((value) => value + 1);
+          return;
+        case "open-addons":
+          if (!environment) {
+            setStatus("프로젝트를 연 뒤에 확장을 관리할 수 있습니다.");
+            return;
+          }
+          setFocusAddonId(null);
+          setAddonsOpen(true);
+          return;
+        case "save-file":
+          if (!activeTab) {
+            setStatus("저장할 파일이 없습니다.");
+            return;
+          }
+          void saveTab();
+          return;
+        case "new-file":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 파일을 만들 수 있습니다.");
+            return;
+          }
+          startNewFile();
+          return;
+        case "open-project":
+          void handleOpenProject();
+          return;
+      }
+    },
+    [activeTab, environment, handleOpenProject, openSettings, saveTab, startNewFile, workspace]
+  );
+
+  /**
+   * 사용자 단축키는 캡처 단계에서 먼저 처리합니다.
+   * Monaco의 Ctrl+I(제안 목록), Ctrl+Shift+F 같은 내장 키바인딩보다 앞서고,
+   * 앱의 기본 단축키(Ctrl+S 등)보다도 먼저 실행됩니다.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const inFormField = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+      );
+      const inMonaco = Boolean(
+        target && typeof target.closest === "function" && target.closest(".monaco-editor")
+      );
+      // 설정 입력창 등에서 타이핑할 때는 단축키를 가로채지 않습니다.
+      if (inFormField && !inMonaco) {
+        return;
+      }
+      if (!comboFromEvent(event)) {
+        return;
+      }
+      const binding = shortcuts.find((item) => item.enabled && comboMatchesEvent(item.combo, event));
+      if (!binding) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (binding.action.type === "insert") {
+        const inserted = insertSnippet(binding.action.code);
+        setStatus(
+          inserted
+            ? `단축키 · ${binding.label} 코드를 넣었습니다.`
+            : `'${binding.label}' 단축키는 에디터에서만 코드를 넣을 수 있습니다.`
+        );
+        return;
+      }
+      runToolShortcut(binding.action.tool);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [runToolShortcut, shortcuts]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -376,9 +517,10 @@ export function App() {
       }
       if (key === "s") {
         event.preventDefault();
-        if (event.shiftKey) {
+        // 다른 이름으로 저장은 Ctrl+Alt+S. Ctrl+Shift+S는 코드 삽입 단축키(기본 프리셋)와 겹치지 않게 비워 둡니다.
+        if (event.altKey) {
           void saveTabAs();
-        } else {
+        } else if (!event.shiftKey) {
           void saveTab();
         }
       } else if (key === "o") {
@@ -457,6 +599,9 @@ export function App() {
           onRemoveRecent={(id) => setRecents((previous) => forgetProject(previous, id))}
           onBrowseExample={() => void handleBrowseExample()}
           onOpenSettings={() => openSettings(null)}
+          onOpenTutorial={() => setTutorialOpen(true)}
+          onCheckUpdates={() => void checkUpdates()}
+          appVersion={appVersion}
         />
       ) : (
         <div className="app-shell">
@@ -492,6 +637,7 @@ export function App() {
               {environment && (
                 <EnvironmentMenu
                   environment={environment}
+                  openToken={environmentMenuToken}
                   onChange={(next, note) => void persistEnvironment(next, note)}
                   onOpenAddons={() => {
                     setFocusAddonId(null);
@@ -520,11 +666,26 @@ export function App() {
               >
                 <ListTree size={16} />
               </button>
+              <button
+                className={`icon-btn ${tutorialOpen ? "active" : ""}`}
+                title="캠페인 튜토리얼 (Ctrl/Cmd+Shift+T)"
+                onClick={() => setTutorialOpen(true)}
+              >
+                <GraduationCap size={16} />
+              </button>
               <button className="icon-btn" title="공용 마크 리소스 라이브러리" onClick={() => openSettings("library")}>
                 <Blocks size={16} />
               </button>
-              <button className="icon-btn" title="설정" onClick={() => openSettings(null)}>
+              <button className="icon-btn" title="설정 (Ctrl/Cmd+,)" onClick={() => openSettings(null)}>
                 <SettingsIcon size={16} />
+              </button>
+              <button
+                className={`version-chip ${updateStatus.state === "available" ? "has-update" : ""}`}
+                title={`SkriptTool v${appVersion} · 클릭해서 업데이트 확인`}
+                onClick={() => void checkUpdates()}
+              >
+                v{appVersion}
+                {updateStatus.state === "available" && <span className="version-dot" />}
               </button>
             </div>
           </header>
@@ -645,9 +806,30 @@ export function App() {
         }}
         settings={editorSettings}
         onSettingsChange={setEditorSettings}
+        shortcuts={shortcuts}
+        onShortcutsChange={setShortcuts}
         onStatus={setStatus}
         minecraftVersion={environment?.minecraftVersion ?? null}
         focusSection={settingsSection}
+        appVersion={appVersion}
+        updateState={updateStatus.state}
+        onCheckUpdates={() => void checkUpdates()}
+      />
+
+      <TutorialView
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        theme={theme}
+        settings={editorSettings}
+        onStatus={setStatus}
+      />
+
+      <UpdateBanner
+        status={updateStatus}
+        version={appVersion}
+        onCheck={() => void checkUpdates()}
+        onDownload={() => void downloadUpdate()}
+        onInstall={() => void installUpdate()}
       />
 
       <NewProjectDialog

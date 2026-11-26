@@ -2,6 +2,7 @@ import Editor, { type Monaco, type OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Diagnostic } from "../diagnostics/types";
+import { detectIndent, prepareInsertion, registerSnippetInserter } from "../settings/shortcuts";
 import type { EditorSettings } from "../settings/types";
 import { applyMonacoTheme, monacoThemeId } from "../theme/monacoTheme";
 import type { ThemeDefinition } from "../theme/types";
@@ -96,11 +97,62 @@ export function SkriptEditor({ tab, theme, settings, diagnostics, onContentChang
     }
   }, [theme]);
 
+  /**
+   * 단축키(코드 삽입) 실행 지점.
+   * 키 매칭은 App의 window 캡처 단계에서 먼저 일어나므로 Monaco 기본 키바인딩(Ctrl+I 등)보다 앞섭니다.
+   * 여기서는 현재 커서/선택 영역에 코드를 넣고 `$0` 자리로 커서를 옮깁니다.
+   */
+  const insertCodeAtCursor = useCallback((code: string) => {
+    const mounted = editorRef.current;
+    const model = mounted?.getModel();
+    if (!mounted || !model) {
+      return false;
+    }
+    const selection = mounted.getSelection();
+    const position = selection ? selection.getStartPosition() : mounted.getPosition();
+    if (!position) {
+      return false;
+    }
+    const lineText = model.getLineContent(position.lineNumber);
+    const indent = detectIndent(lineText.slice(0, Math.max(0, position.column - 1)));
+    const { text, cursorOffset } = prepareInsertion(code, indent);
+
+    mounted.pushUndoStop();
+    mounted.executeEdits("skript-shortcut", [
+      {
+        range: selection && !selection.isEmpty()
+          ? selection
+          : {
+              startLineNumber: position.lineNumber,
+              startColumn: position.column,
+              endLineNumber: position.lineNumber,
+              endColumn: position.column
+            },
+        text,
+        forceMoveMarkers: true
+      }
+    ]);
+    mounted.pushUndoStop();
+
+    const insertedBeforeCursor = text.slice(0, cursorOffset);
+    const newlineCount = (insertedBeforeCursor.match(/\n/g) ?? []).length;
+    const afterLastBreak = insertedBeforeCursor.slice(insertedBeforeCursor.lastIndexOf("\n") + 1);
+    mounted.setPosition({
+      lineNumber: position.lineNumber + newlineCount,
+      column: newlineCount === 0 ? position.column + cursorOffset : afterLastBreak.length + 1
+    });
+    mounted.revealPositionInCenterIfOutsideViewport(mounted.getPosition()!);
+    mounted.focus();
+    return true;
+  }, []);
+
   const handleMount: OnMount = (mounted, monaco) => {
     editorRef.current = mounted;
     monacoRef.current = monaco;
     onEditorReady?.(mounted);
     applyMarkers();
+
+    const disposeInserter = registerSnippetInserter(insertCodeAtCursor);
 
     const cursorSubscription = mounted.onDidChangeCursorPosition((event) => {
       cursorHandlerRef.current(event.position.lineNumber, event.position.column);
@@ -111,6 +163,7 @@ export function SkriptEditor({ tab, theme, settings, diagnostics, onContentChang
     mounted.onDidDispose(() => {
       cursorSubscription.dispose();
       modelSubscription.dispose();
+      disposeInserter();
     });
   };
 

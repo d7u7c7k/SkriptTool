@@ -22,6 +22,58 @@ import {
 } from "../src/editor/completion/suggest";
 import type { CompletionDocument } from "../src/editor/completion/symbols";
 import type { EnvironmentConfig } from "../src/catalog";
+import {
+  comboEquals,
+  comboFromEvent,
+  comboKey,
+  comboMatchesEvent,
+  createShortcutId,
+  defaultShortcutBindings,
+  describeAction,
+  detectIndent,
+  formatCombo,
+  hasSnippetInserter,
+  insertSnippet,
+  normalizeEventKey,
+  parseCombo,
+  prepareInsertion,
+  registerSnippetInserter,
+  removeShortcut,
+  reservedShortcutNotes,
+  resetShortcuts,
+  sanitizeShortcutBindings,
+  upsertShortcut,
+  SHORTCUT_STORAGE_KEY,
+  SHORTCUT_TOOL_LABELS,
+  SHORTCUT_TOOL_ORDER,
+  type ShortcutBinding,
+  type ShortcutKeyCombo
+} from "../src/settings/shortcuts";
+import {
+  findTutorialStep,
+  firstUnfinishedStepId,
+  isStepUnlocked,
+  missionCompletedCount,
+  nextTutorialStepId,
+  stepIndex,
+  tutorialMissions,
+  tutorialSteps
+} from "../src/tutorial/missions";
+import {
+  defaultTutorialProgress,
+  sanitizeTutorialProgress,
+  tutorialPercent,
+  TUTORIAL_STORAGE_KEY
+} from "../src/tutorial/progress";
+import {
+  blockFromLines,
+  findBlock,
+  findCommand,
+  findStringLiteral,
+  measureIndent,
+  readLines,
+  stripComment
+} from "../src/tutorial/validate";
 import { SnippetParser, Text, type Marker } from "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetParser";
 
 const MAIN = `options:
@@ -385,6 +437,347 @@ section("6. 스니펫 카탈로그 무결성");
     "애드온이 있으면 쓸 수 있다",
     skbeeNbt ? snippetAvailableForEnvironment(skbeeNbt, WITH_ADDONS) : false
   );
+}
+
+// ── 7. 사용자 단축키 (기본 프리셋·키 매칭·저장값·삽입) ────────────────────
+section("7. 사용자 단축키");
+{
+  const defaults = defaultShortcutBindings;
+  const combo = (ctrl: boolean, alt: boolean, shift: boolean, key: string): ShortcutKeyCombo => ({
+    ctrl,
+    alt,
+    shift,
+    key
+  });
+
+  // 7-1 기본 프리셋 무결성
+  check("기본 단축키 7개가 있다", defaults.length === 7, String(defaults.length));
+  check(
+    "기본 단축키 id가 모두 다르다",
+    new Set(defaults.map((binding) => binding.id)).size === defaults.length
+  );
+  check(
+    "기본 단축키의 키 조합이 서로 겹치지 않는다",
+    new Set(defaults.map((binding) => comboKey(binding.combo))).size === defaults.length
+  );
+  check("기본 단축키는 모두 켜진 상태로 시작한다", defaults.every((binding) => binding.enabled));
+  check(
+    "기본 단축키는 모두 프리셋 id를 가진다 (초기화로 되돌릴 수 있다)",
+    defaults.every((binding) => binding.presetId === binding.id)
+  );
+  check(
+    "기본 단축키의 동작이 모두 실행 가능한 형태다",
+    defaults.every((binding) =>
+      binding.action.type === "tool"
+        ? Boolean(SHORTCUT_TOOL_LABELS[binding.action.tool])
+        : binding.action.code.trim().length > 0
+    )
+  );
+  check(
+    "기본 단축키는 예약된 내장 키(Ctrl+S 등)를 빼앗지 않는다",
+    defaults.every((binding) =>
+      reservedShortcutNotes.every((note) => {
+        const parsed = parseCombo(note.keys);
+        return !parsed || !comboEquals(parsed, binding.combo);
+      })
+    ),
+    `기본: ${defaults.map((binding) => formatCombo(binding.combo)).join(", ")}`
+  );
+  check(
+    "도구 목록(SHORTCUT_TOOL_ORDER)이 모든 도구 id를 한 번씩 담는다",
+    SHORTCUT_TOOL_ORDER.length === Object.keys(SHORTCUT_TOOL_LABELS).length &&
+      new Set(SHORTCUT_TOOL_ORDER).size === SHORTCUT_TOOL_ORDER.length &&
+      SHORTCUT_TOOL_ORDER.every((tool) => tool in SHORTCUT_TOOL_LABELS)
+  );
+  check(
+    "설정 화면에 보여 줄 동작 설명이 비어 있지 않다",
+    defaults.every((binding) => describeAction(binding.action).length > 0)
+  );
+  check(
+    "긴 코드 삽입 단축키의 설명은 한 줄로 줄인다",
+    describeAction({ type: "insert", code: "a\n  b" }) === "코드 삽입 · a b",
+    describeAction({ type: "insert", code: "a\n  b" })
+  );
+
+  // 7-2 키 이벤트 매칭
+  const loopPlayers = defaults.find((binding) => binding.id === "preset-loop-players")!;
+  const inventory = defaults.find((binding) => binding.id === "preset-inventory")!;
+  check(
+    "Ctrl+Shift+L 이벤트가 그 단축키와 맞는다",
+    comboMatchesEvent(loopPlayers.combo, { key: "L", ctrlKey: true, shiftKey: true })
+  );
+  check(
+    "Shift를 빼면 맞지 않는다",
+    !comboMatchesEvent(loopPlayers.combo, { key: "L", ctrlKey: true, shiftKey: false })
+  );
+  check(
+    "Shift가 더 눌리면 맞지 않는다",
+    !comboMatchesEvent(loopPlayers.combo, { key: "L", ctrlKey: true, shiftKey: true, altKey: true })
+  );
+  check(
+    "macOS Cmd(metaKey)도 Ctrl로 취급한다",
+    comboMatchesEvent(inventory.combo, { key: "i", metaKey: true })
+  );
+  check("수정 키만 누르면 조합을 만들지 않는다 (녹화 중 대기)", comboFromEvent({ key: "Shift" }) === null);
+  check("Ctrl 키 자체도 조합이 아니다", comboFromEvent({ key: "Control", ctrlKey: true }) === null);
+  check("Escape는 escape로 맞춘다", normalizeEventKey("Escape") === "escape");
+  check("방향키는 up/down/left/right로 맞춘다", normalizeEventKey("ArrowUp") === "up");
+  check("스페이스는 space로 맞춘다", normalizeEventKey(" ") === "space");
+
+  // 7-3 표기(문자열) ↔ 조합
+  const custom = combo(true, true, true, "k");
+  check("formatCombo가 Ctrl+Alt+Shift+K 순서로 쓴다", formatCombo(custom) === "Ctrl+Alt+Shift+K");
+  {
+    const parsed = parseCombo(formatCombo(custom));
+    check("parseCombo가 formatCombo 결과를 그대로 되돌린다", Boolean(parsed && comboEquals(parsed, custom)));
+  }
+  {
+    const parsed = parseCombo("Cmd+Option+K");
+    check("parseCombo는 Cmd/Option 표기도 받는다", Boolean(parsed && comboEquals(parsed, combo(true, true, false, "k"))));
+  }
+  check("키가 없는 문자열은 조합이 되지 않는다", parseCombo("Ctrl+Shift") === null);
+  check("특수 키 표기를 보기 좋게 쓴다", formatCombo(combo(false, false, false, "escape")) === "Esc");
+
+  // 7-4 localStorage 값 검증
+  check("배열이 아니면 null을 돌려 기본 프리셋을 쓰게 한다", sanitizeShortcutBindings("oops") === null);
+  check("쓸 수 있는 항목이 없으면 null이다", sanitizeShortcutBindings([{ id: "x" }, null]) === null);
+  {
+    const restored = sanitizeShortcutBindings([
+      {
+        id: "a",
+        label: "내 단축키",
+        combo: { ctrl: true, alt: false, shift: false, key: "K" },
+        action: { type: "insert", code: 'send "$0" to player' },
+        enabled: false
+      },
+      { id: "a", combo: { ctrl: true, alt: false, shift: false, key: "j" }, action: { type: "tool", tool: "toggle-sidebar" } },
+      { id: "b", combo: { ctrl: true, alt: false, shift: false, key: "k" }, action: { type: "tool", tool: "없는도구" } },
+      { id: "c", combo: { ctrl: true, alt: false, shift: false, key: "k" }, action: { type: "insert", code: "   " } }
+    ]);
+    check("저장값에서 쓸 수 있는 단축키만 살린다", restored?.length === 2, String(restored?.length));
+    check("id가 겹치면 다른 id로 바꾼다", Boolean(restored && restored[1].id !== restored[0].id));
+    check("이름이 비면 동작 설명으로 채운다", restored?.[1].label === "파일 사이드바 열기/닫기", restored?.[1].label);
+    check("enabled가 없으면 켠 상태로 읽는다", restored?.[1].enabled === true);
+    check("꺼 두었던 단축키는 꺼진 채로 남는다", restored?.[0].enabled === false);
+    check("저장된 키 표기를 정규화한다 (K → k)", restored?.[0].combo.key === "k", restored?.[0].combo.key);
+  }
+
+  // 7-5 코드 삽입 준비 (들여쓰기·커서)
+  {
+    const single = prepareInsertion('send "$0" to player', "");
+    check(
+      "한 줄 삽입은 $0 자리에 커서를 둔다",
+      single.text === 'send "" to player' && single.cursorOffset === 6,
+      `${JSON.stringify(single.text)} @${single.cursorOffset}`
+    );
+  }
+  {
+    const multi = prepareInsertion("loop all players:\n  $0", "  ");
+    check(
+      "여러 줄 삽입은 둘째 줄부터 현재 들여쓰기를 붙인다",
+      multi.text === "loop all players:\n    " && multi.cursorOffset === multi.text.length,
+      JSON.stringify(multi.text)
+    );
+  }
+  {
+    const blank = prepareInsertion("a\n\nb", "  ");
+    check("빈 줄에는 들여쓰기를 붙이지 않는다", blank.text === "a\n\n  b", JSON.stringify(blank.text));
+  }
+  check("$0이 없으면 커서는 끝에 놓인다", prepareInsertion("player's inventory", "").cursorOffset === 18);
+  check("탭 들여쓰기도 그대로 가져온다", detectIndent("\t  x") === "\t  ");
+  check("들여쓰기 없는 줄은 빈 문자열이다", detectIndent("x") === "");
+
+  // 7-6 현재 에디터로의 삽입기 등록
+  check("인서터가 없으면 삽입에 실패한다", !hasSnippetInserter() && insertSnippet("x") === false);
+  {
+    const received: string[] = [];
+    const unregisterMain = registerSnippetInserter((code) => {
+      received.push(`main:${code}`);
+      return true;
+    });
+    const unregisterTutorial = registerSnippetInserter((code) => {
+      received.push(`tutorial:${code}`);
+      return true;
+    });
+    insertSnippet("player's inventory");
+    check("가장 마지막에 등록한(지금 보고 있는) 에디터에 넣는다", received[0] === "tutorial:player's inventory", received[0]);
+    unregisterTutorial();
+    insertSnippet("y");
+    check("튜토리얼을 닫으면 메인 에디터로 돌아간다", received[1] === "main:y", received[1]);
+    const unregisterFailing = registerSnippetInserter(() => false);
+    check("인서터가 실패를 돌려주면 그대로 전달한다", insertSnippet("z") === false);
+    unregisterFailing();
+    unregisterMain();
+    check("모두 해제하면 다시 인서터가 없다", !hasSnippetInserter());
+  }
+
+  // 7-7 목록 편집 helper
+  {
+    const baseline = resetShortcuts();
+    check(
+      "초기화는 기본 프리셋과 같은 내용의 새 배열을 준다",
+      baseline.length === defaults.length && baseline !== defaults
+    );
+    baseline[0].label = "바뀐 이름";
+    baseline[0].combo.key = "z";
+    check(
+      "초기화 결과를 고쳐도 기본값은 그대로다",
+      defaults[0].label !== "바뀐 이름" && defaults[0].combo.key === "i"
+    );
+
+    const base: ShortcutBinding[] = resetShortcuts();
+    const added: ShortcutBinding = {
+      id: "user-test",
+      label: "테스트",
+      combo: combo(true, false, false, "9"),
+      action: { type: "tool", tool: "open-tutorial" },
+      enabled: true,
+      presetId: null
+    };
+    const withAdded = upsertShortcut(base, added);
+    check("새 단축키는 목록 뒤에 붙는다", withAdded.length === base.length + 1 && withAdded[withAdded.length - 1].id === "user-test");
+    const edited = upsertShortcut(withAdded, { ...added, label: "고친 이름" });
+    check(
+      "같은 id는 제자리에서 바뀐다",
+      edited.length === withAdded.length && edited[edited.length - 1].label === "고친 이름"
+    );
+    check("삭제는 그 id만 지운다", removeShortcut(edited, "user-test").every((binding) => binding.id !== "user-test"));
+    check("없는 id 삭제는 목록을 그대로 둔다", removeShortcut(edited, "없는-id").length === edited.length);
+
+    const first = createShortcutId();
+    const second = createShortcutId();
+    check("새 단축키 id는 user- 로 시작한다", first.startsWith("user-") && second.startsWith("user-"));
+    check("새 단축키 id는 겹치지 않는다", first !== second);
+  }
+
+  check(
+    "저장 키가 버전별로 분리돼 있다",
+    new Set<string>([SHORTCUT_STORAGE_KEY, TUTORIAL_STORAGE_KEY]).size === 2 &&
+      [SHORTCUT_STORAGE_KEY, TUTORIAL_STORAGE_KEY].every((key) => key.startsWith("skripttool.") && key.endsWith(".v1"))
+  );
+}
+
+// ── 8. 캠페인 튜토리얼 (미션 데이터·진행도·검사 도구) ──────────────────────
+section("8. 캠페인 튜토리얼");
+{
+  const steps = tutorialSteps;
+  const ids = steps.map((step) => step.id);
+
+  // 8-1 미션·스텝 구조
+  check("미션이 3개 있다", tutorialMissions.length === 3, String(tutorialMissions.length));
+  check("스텝이 8개 있다", steps.length === 8, String(steps.length));
+  check("스텝 id가 모두 다르다", new Set(ids).size === ids.length);
+  check("스텝 id가 '미션번호-순번' 형식이다", ids.every((id) => /^\d+-\d+$/.test(id)), ids.join(", "));
+  check("미션 번호가 1부터 차례대로다", tutorialMissions.every((mission, index) => mission.number === index + 1));
+  check(
+    "모든 미션에 스텝이 있고 스텝 id가 미션 번호로 시작한다",
+    tutorialMissions.every(
+      (mission) => mission.steps.length > 0 && mission.steps.every((step) => step.id.startsWith(`${mission.number}-`))
+    )
+  );
+  check(
+    "미션·스텝의 이름과 목표가 비어 있지 않다",
+    tutorialMissions.every((mission) => mission.title.trim() && mission.tagline.trim()) &&
+      steps.every((step) => step.title.trim() && step.goal.trim())
+  );
+  check("모든 스텝에 개념 설명이 2개 이상 있다", steps.every((step) => step.concepts.length >= 2), steps.filter((step) => step.concepts.length < 2).map((step) => step.id).join(", "));
+  check("모든 스텝에 힌트가 1개 이상 있다", steps.every((step) => step.hints.length >= 1));
+  check("모든 스텝에 시작 코드와 참고 정답이 다르게 있다", steps.every((step) => step.starter.trim() && step.solution.trim() && step.starter !== step.solution));
+  check(
+    "참고 정답에는 에디터 전용 표식($0)이 섞이지 않았다",
+    steps.every((step) => !step.solution.includes("$0"))
+  );
+
+  // 8-2 스텝별 검사기가 실제로 참·거짓을 가른다
+  const solutionFails: string[] = [];
+  const starterPasses: string[] = [];
+  const emptyPasses: string[] = [];
+  const silentFailures: string[] = [];
+  const thrown: string[] = [];
+  for (const step of steps) {
+    try {
+      const solved = step.validate(step.solution);
+      if (!solved.passed) {
+        solutionFails.push(`${step.id}(${solved.checks.filter((item) => !item.ok).map((item) => item.id).join(",")})`);
+      }
+      const started = step.validate(step.starter);
+      if (started.passed) {
+        starterPasses.push(step.id);
+      }
+      for (const item of started.checks) {
+        if (!item.ok && !item.detail) {
+          silentFailures.push(`${step.id}/${item.id}`);
+        }
+      }
+      if (step.validate("").passed) {
+        emptyPasses.push(step.id);
+      }
+    } catch (error) {
+      thrown.push(`${step.id}: ${(error as Error).message}`);
+    }
+  }
+  check(`모든 스텝(${steps.length})의 참고 정답이 통과한다`, solutionFails.length === 0, solutionFails.join(", "));
+  check("시작 코드만으로는 통과하지 않는다 (답을 보여 주지 않는다)", starterPasses.length === 0, starterPasses.join(", "));
+  check("빈 코드로는 어떤 스텝도 통과하지 않는다", emptyPasses.length === 0, emptyPasses.join(", "));
+  check("실패한 검사에는 모두 안내 문구(detail)가 있다", silentFailures.length === 0, silentFailures.join(", "));
+  check("검사 중 예외가 나는 스텝이 없다", thrown.length === 0, thrown.join(", "));
+
+  // 8-3 열림·진행 규칙
+  check("첫 스텝은 처음부터 열려 있다", isStepUnlocked(steps[0].id, []));
+  check("두 번째 스텝은 첫 스텝을 통과해야 열린다", !isStepUnlocked(steps[1].id, []) && isStepUnlocked(steps[1].id, [steps[0].id]));
+  check("마지막 스텝은 앞의 모든 스텝을 통과해야 열린다", isStepUnlocked(steps[steps.length - 1].id, ids.slice(0, -1)));
+  check("중간 스텝 하나만 빠져도 뒤는 잠긴다", !isStepUnlocked(steps[2].id, [steps[0].id, steps[2].id]));
+  check("없는 스텝 id는 열려 있지 않다", !isStepUnlocked("9-9", ids));
+  check("이어서 하기는 처음 끝나지 않은 스텝을 고른다", firstUnfinishedStepId([]) === steps[0].id && firstUnfinishedStepId([steps[0].id]) === steps[1].id);
+  check(
+    "모두 끝낸 뒤에도 '이어서 하기'는 유효한 스텝 id를 준다 (모두 통과 시 첫 스텝으로 되돌림)",
+    firstUnfinishedStepId(ids) === steps[0].id
+  );
+  check("다음 스텝은 데이터 순서를 따른다", nextTutorialStepId(steps[0].id) === steps[1].id);
+  check("마지막 스텝 다음은 없다", nextTutorialStepId(steps[steps.length - 1].id) === null);
+  check("없는 스텝의 다음은 없다", nextTutorialStepId("9-9") === null);
+  check("스텝 순서 번호를 찾는다", stepIndex(steps[1].id) === 1 && stepIndex("9-9") === -1);
+  check("없는 스텝 id는 찾지 못한다", findTutorialStep("9-9") === null);
+  check("미션 진행 수는 통과한 스텝만 센다", missionCompletedCount(tutorialMissions[0], [tutorialMissions[0].steps[0].id]) === 1);
+
+  // 8-4 진행도 저장·복원
+  {
+    const initial = defaultTutorialProgress();
+    check("기본 진행도는 첫 스텝에서 시작한다", initial.currentStepId === steps[0].id && initial.completed.length === 0);
+  }
+  check("진행도가 객체가 아니면 null이다", sanitizeTutorialProgress("oops") === null && sanitizeTutorialProgress(null) === null);
+  {
+    const restored = sanitizeTutorialProgress({
+      completed: [steps[0].id, steps[0].id, "9-9", 7],
+      drafts: { [steps[0].id]: 'send "hi" to player', "9-9": "x", [steps[1].id]: 5 },
+      currentStepId: "9-9"
+    });
+    check("없는 스텝 id는 진행도에서 버린다", Boolean(restored) && restored!.completed.every((id) => ids.includes(id)));
+    check("통과 목록의 중복을 지운다", restored?.completed.length === 1, String(restored?.completed.length));
+    check("쓰던 코드는 통과한 스텝 것만 남는다", restored?.drafts[steps[0].id] === 'send "hi" to player' && !("9-9" in (restored?.drafts ?? {})));
+    check("마지막 스텝 id가 사라지면 첫 스텝으로 되돌린다", restored?.currentStepId === steps[0].id, restored?.currentStepId);
+  }
+  check("진행도 %는 전체 스텝 기준으로 반올림한다", tutorialPercent([steps[0].id]) === Math.round(100 / steps.length));
+  check("진행도 %는 0과 100 사이에 있다", tutorialPercent([]) === 0 && tutorialPercent(ids) === 100);
+
+  // 8-5 검사 도구(validate.ts) 자체
+  check("문자열 안의 #은 주석으로 자르지 않는다", stripComment('send "#안녕" to player') === 'send "#안녕" to player');
+  check("따옴표 밖의 #부터 주석으로 자른다", stripComment('send "x" to player # 설명').trim() === 'send "x" to player');
+  check("탭은 4칸으로 센다", measureIndent("\tx") === 4 && measureIndent("  x") === 2);
+  check("빈 줄과 주석 줄은 코드 줄로 세지 않는다", readLines("# 주석\n\non join:").length === 1);
+  {
+    const lines = readLines("on join:\n  send \"a\" to player\n  if true:\n    send \"b\" to player\non quit:\n  stop");
+    check("블록 본문은 들여쓰기가 더 깊은 연속 줄이다", blockFromLines(lines, 0).length === 3);
+  }
+  {
+    const shop = 'command /상점:\n  trigger:\n    send "상점" to player\n\ncommand /test:\n  trigger:\n    stop';
+    check("command 블록 안의 trigger 블록을 찾는다", findCommand(shop, "상점")?.trigger?.body.length === 1);
+    check("다른 이름의 command는 찾지 않는다", findCommand(shop, "없는명령") === null);
+    check("이름을 주지 않으면 첫 command를 찾는다", findCommand(shop)?.name === "상점");
+  }
+  check("블록 안 문장을 찾는다", Boolean(findBlock('on join:\n  send "a" to player', /^on join\s*:/i)?.body.length));
+  check("문자열 리터럴을 뽑는다", findStringLiteral('send "&a안녕" to player') === "&a안녕");
+  check("문자열이 없으면 null이다", findStringLiteral("stop") === null);
 }
 
 console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);

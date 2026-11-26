@@ -1,4 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { autoUpdater } from "electron-updater";
+import type { ProgressInfo, UpdateInfo } from "electron-updater";
 import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
@@ -14,6 +16,105 @@ const SKIP_DIRECTORIES = new Set(["node_modules", "dist", "dist-electron", "rele
 const MAX_DEPTH = 6;
 const CONFIG_FILE = ".skripttool.json";
 const MAIN_FILE = "main.sk";
+
+/* ---------------- 자동 업데이트 (electron-updater) ---------------- */
+
+type UpdateStateDto = {
+  state: "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error" | "disabled";
+  version?: string;
+  percent?: number;
+  message?: string;
+  releaseDate?: string;
+};
+
+let lastUpdateStatus: UpdateStateDto = { state: "idle" };
+let updaterReady = false;
+
+function sendUpdateStatus(next: UpdateStateDto) {
+  lastUpdateStatus = next;
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send("update:status", next);
+  }
+}
+
+/** 이벤트를 한 번만 연결합니다. 개발 모드(패키징 전)에서는 부르지 않습니다. */
+function configureUpdater() {
+  if (updaterReady) {
+    return;
+  }
+  updaterReady = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("checking-for-update", () => {
+    sendUpdateStatus({ state: "checking", message: "새 버전을 확인하는 중…" });
+  });
+  autoUpdater.on("update-available", (info: UpdateInfo) => {
+    sendUpdateStatus({ state: "available", version: info.version, releaseDate: info.releaseDate });
+  });
+  autoUpdater.on("update-not-available", () => {
+    sendUpdateStatus({ state: "not-available", version: app.getVersion(), message: "최신 버전을 쓰고 있습니다." });
+  });
+  autoUpdater.on("download-progress", (progress: ProgressInfo) => {
+    sendUpdateStatus({
+      state: "downloading",
+      percent: progress.percent,
+      message: `${Math.round(progress.percent)}% (${Math.round(progress.transferred / 1024 / 1024)}MB / ${Math.round(
+        progress.total / 1024 / 1024
+      )}MB)`
+    });
+  });
+  autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
+    sendUpdateStatus({ state: "downloaded", version: info.version, message: "재시작하면 설치됩니다." });
+  });
+  autoUpdater.on("error", (error: Error) => {
+    sendUpdateStatus({ state: "error", message: error?.message ?? "업데이트 중 오류가 발생했습니다." });
+  });
+}
+
+ipcMain.handle("update:getVersion", () => ({ version: app.getVersion(), packaged: app.isPackaged }));
+
+ipcMain.handle("update:check", async (): Promise<UpdateStateDto> => {
+  if (!app.isPackaged) {
+    return { state: "disabled", message: "개발 모드에서는 자동 업데이트가 비활성화됩니다." };
+  }
+  configureUpdater();
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (error) {
+    return {
+      state: "error",
+      message: error instanceof Error ? error.message : "업데이트 확인에 실패했습니다."
+    };
+  }
+  return lastUpdateStatus;
+});
+
+ipcMain.handle("update:download", async (): Promise<UpdateStateDto> => {
+  if (!app.isPackaged) {
+    return { state: "disabled", message: "개발 모드에서는 자동 업데이트가 비활성화됩니다." };
+  }
+  configureUpdater();
+  try {
+    await autoUpdater.downloadUpdate();
+  } catch (error) {
+    return {
+      state: "error",
+      message: error instanceof Error ? error.message : "업데이트 다운로드에 실패했습니다."
+    };
+  }
+  return lastUpdateStatus;
+});
+
+ipcMain.handle("update:install", () => {
+  if (!app.isPackaged) {
+    sendUpdateStatus({ state: "disabled", message: "개발 모드에서는 자동 업데이트가 비활성화됩니다." });
+    return;
+  }
+  configureUpdater();
+  // 다운로드가 끝난 상태에서만 호출됩니다. 창을 닫고 설치 프로그램을 실행합니다.
+  setImmediate(() => autoUpdater.quitAndInstall(false, true));
+});
 
 type FileNodeDto = { kind: "file"; name: string; path: string; relativePath: string };
 type FolderNodeDto = {
@@ -335,6 +436,14 @@ ipcMain.handle("workspace:saveAs", async (_event, suggestedName: string, content
 
 void app.whenReady().then(() => {
   createWindow();
+
+  // 설치형 앱에서는 시작 후 한 번 자동으로 새 버전을 확인합니다. (개발 모드에서는 건너뜁니다)
+  if (app.isPackaged) {
+    setTimeout(() => {
+      configureUpdater();
+      void autoUpdater.checkForUpdates().catch(() => undefined);
+    }, 8000);
+  }
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {

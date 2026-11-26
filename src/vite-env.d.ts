@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 
+/** vite.config.ts의 define으로 주입되는 package.json 버전 */
+declare const __APP_VERSION__: string;
+
 type WorkspaceRootDto = {
   name: string;
   path: string;
@@ -76,6 +79,29 @@ type McLibrarySyncResultDto =
       message: string;
     };
 
+type UpdateStateDto =
+  | "idle"
+  | "checking"
+  | "available"
+  | "not-available"
+  | "downloading"
+  | "downloaded"
+  | "error"
+  | "disabled";
+
+type UpdateStatusDto = {
+  state: UpdateStateDto;
+  version?: string;
+  percent?: number;
+  message?: string;
+  releaseDate?: string;
+};
+
+type AppVersionDto = {
+  version: string;
+  packaged: boolean;
+};
+
 type SkriptApi = {
   platform: string;
   openFolder: () => Promise<WorkspaceSnapshotDto | null>;
@@ -101,6 +127,15 @@ type SkriptApi = {
     sync: (targetMcVersion: string | null) => Promise<McLibrarySyncResultDto>;
     pickPack: () => Promise<McLibrarySyncResultDto>;
     removeVersion: (versionKey: string) => Promise<McLibraryStatusDto>;
+  };
+  /** 설치형 앱의 자동 업데이트 (electron-updater). 브라우저 모드에서는 undefined입니다. */
+  updater?: {
+    getVersion: () => Promise<AppVersionDto>;
+    check: () => Promise<UpdateStatusDto>;
+    download: () => Promise<UpdateStatusDto>;
+    install: () => Promise<void>;
+    /** 새 상태를 구독합니다. 반환값을 부르면 구독을 끊습니다. */
+    onStatus: (callback: (status: UpdateStatusDto) => void) => () => void;
   };
 };
 

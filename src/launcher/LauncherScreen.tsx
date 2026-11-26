@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, FilePlus2, FolderOpen, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import { ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { relativeTime } from "../project/recents";
 import type { RecentProject } from "../project/types";
 
@@ -12,6 +12,9 @@ type Props = {
   onRemoveRecent: (id: string) => void;
   onBrowseExample: () => void;
   onOpenSettings: () => void;
+  onOpenTutorial: () => void;
+  onCheckUpdates: () => void;
+  appVersion: string;
 };
 
 export function LauncherScreen({
@@ -23,7 +26,10 @@ export function LauncherScreen({
   onOpenRecent,
   onRemoveRecent,
   onBrowseExample,
-  onOpenSettings
+  onOpenSettings,
+  onOpenTutorial,
+  onCheckUpdates,
+  appVersion
 }: Props) {
   return (
     <div className="launcher">
@@ -71,6 +77,17 @@ export function LauncherScreen({
               <span className="launcher-action-text">
                 <strong>프로젝트 열기</strong>
                 <small>.skripttool.json이 있으면 저장된 버전·애드온을 그대로 불러옵니다</small>
+              </span>
+              <ChevronRight size={16} className="launcher-action-arrow" />
+            </button>
+
+            <button className="launcher-action" onClick={onOpenTutorial} disabled={busy}>
+              <span className="launcher-action-icon tutorial">
+                <GraduationCap size={18} />
+              </span>
+              <span className="launcher-action-text">
+                <strong>캠페인 튜토리얼</strong>
+                <small>미션 3개·스텝 8개를 직접 손코딩하며 통과하는 입문 코스</small>
               </span>
               <ChevronRight size={16} className="launcher-action-arrow" />
             </button>
@@ -131,6 +148,9 @@ export function LauncherScreen({
             <span>
               <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>E</kbd> 확장
             </span>
+            <span>
+              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd> 튜토리얼
+            </span>
           </div>
         </aside>
       </div>
@@ -138,6 +158,9 @@ export function LauncherScreen({
       <footer className="launcher-foot">
         <span className="launcher-status">{status}</span>
         <span className="launcher-foot-spacer" />
+        <button className="launcher-version" onClick={onCheckUpdates} title="업데이트 확인">
+          <RefreshCw size={11} /> v{appVersion}
+        </button>
         <span>빨간줄 문법 오류 · 노란줄 구버전/미설치 애드온 문법</span>
       </footer>
     </div>
