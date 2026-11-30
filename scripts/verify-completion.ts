@@ -75,6 +75,8 @@ import {
   stripComment
 } from "../src/tutorial/validate";
 import { SnippetParser, Text, type Marker } from "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetParser";
+import fs from "node:fs";
+import path from "node:path";
 
 const MAIN = `options:
   prefix: &6[서버]
@@ -778,6 +780,256 @@ section("8. 캠페인 튜토리얼");
   check("블록 안 문장을 찾는다", Boolean(findBlock('on join:\n  send "a" to player', /^on join\s*:/i)?.body.length));
   check("문자열 리터럴을 뽑는다", findStringLiteral('send "&a안녕" to player') === "&a안녕");
   check("문자열이 없으면 null이다", findStringLiteral("stop") === null);
+}
+
+// ── 9. 튜토리얼 예문·개념 설명 (v2.6 피드백: 불친절한 튜토리얼) ──────────
+section("9. 튜토리얼 예문·개념 설명");
+{
+  const steps = tutorialSteps;
+
+  /** 콜론으로 열린 블록 바로 다음 줄이 실제로 더 깊게 들여쓰였는지 */
+  const brokenBlocks = (code: string): string[] => {
+    const lines = readLines(code);
+    const broken: string[] = [];
+    lines.forEach((line, index) => {
+      if (!line.text.endsWith(":")) {
+        return;
+      }
+      const next = lines[index + 1];
+      if (!next || next.indent <= line.indent) {
+        broken.push(line.text);
+      }
+    });
+    return broken;
+  };
+
+  check(
+    "모든 스텝에 예문이 2개 이상 있다",
+    steps.every((step) => step.examples.length >= 2),
+    steps.filter((step) => step.examples.length < 2).map((step) => step.id).join(", ")
+  );
+  check(
+    "예문은 스텝마다 3개를 넘지 않는다 (읽다 지치지 않게)",
+    steps.every((step) => step.examples.length <= 3),
+    steps.filter((step) => step.examples.length > 3).map((step) => step.id).join(", ")
+  );
+  check(
+    "예문마다 이름·코드·해설이 모두 비어 있지 않다",
+    steps.every((step) => step.examples.every((example) => example.title.trim() && example.code.trim() && example.note.trim())),
+    steps
+      .filter((step) => step.examples.some((example) => !example.title.trim() || !example.code.trim() || !example.note.trim()))
+      .map((step) => step.id)
+      .join(", ")
+  );
+  check(
+    "예문 코드에 주석만 있는 빈 예문이 없다",
+    steps.every((step) => step.examples.every((example) => readLines(example.code).length > 0)),
+    steps
+      .filter((step) => step.examples.some((example) => readLines(example.code).length === 0))
+      .map((step) => step.id)
+      .join(", ")
+  );
+  check(
+    "예문은 참고 정답을 그대로 옮긴 것이 아니다",
+    steps.every((step) => step.examples.every((example) => example.code.trim() !== step.solution.trim())),
+    steps
+      .filter((step) => step.examples.some((example) => example.code.trim() === step.solution.trim()))
+      .map((step) => step.id)
+      .join(", ")
+  );
+  check(
+    "한 스텝 안에서 예문 이름이 겹치지 않는다",
+    steps.every((step) => new Set(step.examples.map((example) => example.title)).size === step.examples.length)
+  );
+  check(
+    "예문에 에디터 전용 표식($0)이 섞이지 않았다",
+    steps.every((step) => step.examples.every((example) => !example.code.includes("$0") && !example.note.includes("$0")))
+  );
+  check(
+    "예문 코드의 콜론 블록마다 들여쓰기가 올바르다",
+    steps.every((step) => step.examples.every((example) => brokenBlocks(example.code).length === 0)),
+    steps
+      .flatMap((step) =>
+        step.examples.flatMap((example) =>
+          brokenBlocks(example.code).map((broken) => `${step.id}: ${broken}`)
+        )
+      )
+      .join(" / ")
+  );
+  check(
+    "예문이 전체 16개 이상이다 (예문 부족 피드백 반영)",
+    steps.reduce((total, step) => total + step.examples.length, 0) >= 16,
+    String(steps.reduce((total, step) => total + step.examples.length, 0))
+  );
+  check(
+    "모든 스텝에 개념 설명이 3개 이상 있다 (친절도 보강)",
+    steps.every((step) => step.concepts.length >= 3),
+    steps.filter((step) => step.concepts.length < 3).map((step) => step.id).join(", ")
+  );
+  check(
+    "예문이 특정 스텝에만 몰려 있지 않다 (모든 스텝 2개 이상)",
+    steps.filter((step) => step.examples.length >= 2).length === steps.length
+  );
+}
+
+// ── 10. Electron 앱 메뉴 · 폴더 선택 · 프로젝트 열기 안전장치 ───────────────
+section("10. Electron 앱 메뉴·폴더 선택 안전장치");
+{
+  const projectRoot = process.cwd();
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(projectRoot, relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+
+  const mainSource = readSource("electron/main.cts");
+  const preloadSource = readSource("electron/preload.cts");
+  const appSource = readSource("src/App.tsx");
+  const launcherSource = readSource("src/launcher/LauncherScreen.tsx");
+  const dialogSource = readSource("src/launcher/NewProjectDialog.tsx");
+  const fileSystemSource = readSource("src/workspace/fileSystem.ts");
+  const tutorialViewSource = readSource("src/tutorial/TutorialView.tsx");
+  const typings = readSource("src/vite-env.d.ts");
+  const styles = readSource("src/styles.css");
+  let pkg: { scripts?: Record<string, string> } = {};
+  try {
+    pkg = JSON.parse(readSource("package.json")) as { scripts?: Record<string, string> };
+  } catch {
+    pkg = {};
+  }
+
+  // 10-1 앱 메뉴
+  check("main이 앱 메뉴를 등록한다", mainSource.includes("Menu.setApplicationMenu(buildAppMenu())"));
+  check(
+    "메뉴 표시줄을 자동으로 숨기지 않는다",
+    /autoHideMenuBar:\s*false/.test(mainSource) && !/autoHideMenuBar:\s*true/.test(mainSource)
+  );
+  check(
+    "파일·편집·보기·도움말 네 메뉴가 있다",
+    ["파일", "편집", "보기", "도움말"].every((label) => mainSource.includes(`label: "${label}"`))
+  );
+  check(
+    "파일 메뉴에 새 프로젝트·프로젝트 열기·새 파일·저장·다른 이름으로 저장·종료가 있다",
+    ["새 프로젝트 만들기", "프로젝트 열기…", "새 파일", "저장", "다른 이름으로 저장…"].every((label) =>
+      mainSource.includes(`"${label}"`)
+    ) && /role:\s*"quit"/.test(mainSource)
+  );
+  check(
+    "편집 메뉴에 실행 취소·다시 실행·잘라내기·복사·붙여넣기·모두 선택이 있다",
+    ["undo", "redo", "cut", "copy", "paste", "selectAll"].every((role) =>
+      new RegExp(`role:\\s*"${role}"`).test(mainSource)
+    )
+  );
+  check(
+    "보기 메뉴에 사이드바·코드 흐름·튜토리얼·설정·개발자 도구가 있다",
+    ["toggle-sidebar", "toggle-inspector", "open-tutorial", "open-settings"].every((action) =>
+      mainSource.includes(`"${action}"`)
+    ) && /role:\s*"toggleDevTools"/.test(mainSource)
+  );
+  check("도움말 메뉴에 업데이트 확인이 있다", mainSource.includes('"check-updates"'));
+
+  // 메뉴 액션이 모두 렌더러에서 처리되는지 (죽은 메뉴 항목 방지)
+  const menuActions = [
+    "new-project",
+    "open-project",
+    "new-file",
+    "save",
+    "save-as",
+    "toggle-sidebar",
+    "toggle-inspector",
+    "open-tutorial",
+    "open-settings",
+    "check-updates"
+  ];
+  const unhandled = menuActions.filter((action) => !new RegExp(`case "${action}":`).test(appSource));
+  check("메뉴 액션 10개를 App.tsx가 모두 처리한다", unhandled.length === 0, unhandled.join(", "));
+  check("preload가 메뉴 액션을 렌더러로 넘긴다", preloadSource.includes("onMenuAction") && preloadSource.includes('"menu:action"'));
+  check("main이 menu:action 채널로 보낸다", mainSource.includes('webContents.send("menu:action", action)'));
+  check("vite-env.d.ts에 onMenuAction 타입이 있다", typings.includes("onMenuAction"));
+
+  // 10-2 다이얼로그 부모 창 · 오류 문구
+  check("다이얼로그 부모 창을 고르는 함수가 있다", mainSource.includes("function dialogParent()"));
+  const dialogCalls = mainSource
+    .split("\n")
+    .filter((line) => line.includes("dialog.showOpenDialog") || line.includes("dialog.showSaveDialog"));
+  check(
+    "모든 폴더·저장 다이얼로그 호출이 부모 창을 넘긴다",
+    dialogCalls.length > 0 && dialogCalls.every((line) => line.includes("parent")),
+    dialogCalls.filter((line) => !line.includes("parent")).join(" | ")
+  );
+  check(
+    "폴더 선택·프로젝트 열기·생성이 한국어 오류 문구로 감싸여 있다",
+    [
+      "폴더 선택 창을 열지 못했습니다",
+      "저장 위치가 선택되지 않았습니다",
+      "프로젝트 폴더를 읽지 못했습니다",
+      "프로젝트 폴더에 파일을 쓰지 못했습니다"
+    ].every((message) => mainSource.includes(message))
+  );
+
+  // 10-3 렌더러 쪽 안전장치
+  check("preload 메서드가 없을 때 안내하는 가드가 있다", fileSystemSource.includes("requireApiMethod"));
+  check(
+    "App이 메서드 존재까지 확인해 폴더 선택 가능 여부를 정한다",
+    appSource.includes('typeof window.skriptApi?.pickProjectLocation === "function"')
+  );
+  check(
+    "Electron인데 preload가 없으면 화면에 경고한다 (조용히 메모리 모드로 떨어지지 않게)",
+    appSource.includes("preloadMissing") && appSource.includes("데스크톱 기능(preload)을 불러오지 못했습니다")
+  );
+  check(
+    "프로젝트 열기 실패가 오류 알림으로 올라간다",
+    (appSource.match(/setErrorNotice\(/g) ?? []).length >= 2
+  );
+  check(
+    "런처가 눈에 띄는 오류 배너를 쓴다",
+    launcherSource.includes("ErrorBanner") && launcherSource.includes("error-banner-slot")
+  );
+  check(
+    "폴더 선택 중 로딩 상태와 try/catch가 있다",
+    dialogSource.includes("const [picking, setPicking] = useState(false)") &&
+      dialogSource.includes("catch (failure)") &&
+      dialogSource.includes("finally {\n      setPicking(false);")
+  );
+  check(
+    "폴더 선택이 막혀도 메모리 프로젝트로 계속할 수 있다",
+    dialogSource.includes("skipLocation") && dialogSource.includes("저장 위치 없이 시작")
+  );
+  check(
+    "개발 실행 전에 Electron(preload·main)을 먼저 빌드한다",
+    Boolean(pkg.scripts?.dev?.includes("build:electron")) && Boolean(pkg.scripts?.["build:electron"])
+  );
+
+  // 10-4 튜토리얼 화면 배치 (목표가 맨 위, 예문이 검사보다 위)
+  const goalIndex = tutorialViewSource.indexOf('className="tutorial-goal"');
+  const examplesIndex = tutorialViewSource.indexOf('className="tutorial-examples"');
+  const checksIndex = tutorialViewSource.indexOf('className="tutorial-checks"');
+  const hintsIndex = tutorialViewSource.indexOf('className="tutorial-hints"');
+  check(
+    "목표 → 예문 → 실시간 검사 → 힌트 순서로 배치됐다",
+    goalIndex > 0 && goalIndex < examplesIndex && examplesIndex < checksIndex && checksIndex < hintsIndex,
+    `${goalIndex}, ${examplesIndex}, ${checksIndex}, ${hintsIndex}`
+  );
+  check("목표가 스크롤 밖 상단에 고정된다", tutorialViewSource.includes("tutorial-brief-top"));
+  check(
+    "첫 화면에 '이 화면 쓰는 법'과 기본 문법 3가지가 있다",
+    tutorialViewSource.includes('className="tutorial-guide"') &&
+      tutorialViewSource.includes("Skript 기본 문법 3가지") &&
+      tutorialViewSource.includes("%player%")
+  );
+  check("미션·스텝 선택이 상단 바로 옮겨졌다", tutorialViewSource.includes("tutorial-nav") && tutorialViewSource.includes("tutorial-chip"));
+  check(
+    "예문을 화면에 그린다",
+    tutorialViewSource.includes("step.examples.map") && tutorialViewSource.includes("example.note")
+  );
+  check(
+    "새 레이아웃 스타일이 있다",
+    [".tutorial-brief-top", ".tutorial-nav", ".tutorial-example", ".tutorial-guide", ".error-banner"].every((selector) =>
+      styles.includes(selector)
+    )
+  );
 }
 
 console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);

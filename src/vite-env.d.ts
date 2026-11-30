@@ -102,6 +102,18 @@ type AppVersionDto = {
   packaged: boolean;
 };
 
+type AppMenuActionDto =
+  | "new-project"
+  | "open-project"
+  | "new-file"
+  | "save"
+  | "save-as"
+  | "toggle-sidebar"
+  | "toggle-inspector"
+  | "open-tutorial"
+  | "open-settings"
+  | "check-updates";
+
 type SkriptApi = {
   platform: string;
   openFolder: () => Promise<WorkspaceSnapshotDto | null>;
@@ -121,6 +133,8 @@ type SkriptApi = {
   openProjectAt: (targetPath: string) => Promise<OpenedProjectDto>;
   readProjectConfig: (rootPath: string) => Promise<string | null>;
   writeProjectConfig: (rootPath: string, configText: string) => Promise<void>;
+  /** Electron 앱 메뉴에서 온 액션. 브라우저 모드에서는 undefined입니다. */
+  onMenuAction?: (callback: (action: AppMenuActionDto) => void) => () => void;
   /** Electron에서만 제공됩니다. 브라우저 모드에서는 undefined입니다. */
   mcLibrary?: {
     getStatus: () => Promise<McLibraryStatusDto>;

@@ -26,6 +26,8 @@ import { forgetProject, loadRecents, rememberProject } from "./project/recents";
 import { newProjectMainScript } from "./project/template";
 import { PROJECT_CONFIG_FILE, type NewProjectSpec, type RecentProject } from "./project/types";
 import { SettingsPanel } from "./settings/SettingsPanel";
+import { describeError, type ErrorNotice } from "./lib/errors";
+import { ErrorBanner } from "./ui/ErrorBanner";
 import { usePersistentState } from "./lib/usePersistentState";
 import {
   comboFromEvent,
@@ -65,14 +67,15 @@ function normalizeSettings(value: unknown): EditorSettings | null {
   return sanitizeEditorSettings(value as Partial<EditorSettings>);
 }
 
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return typeof error === "string" ? error : "알 수 없는 오류가 발생했습니다.";
-}
-
 const EXAMPLE_PROJECT_NAME = "예제 프로젝트";
+
+/** Electron인데 preload를 읽지 못했을 때 보여 주는 경고 */
+const PRELOAD_NOTICE: ErrorNotice = {
+  title: "데스크톱 기능(preload)을 불러오지 못했습니다",
+  message:
+    "폴더 선택·저장·프로젝트 열기가 동작하지 않습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.",
+  hint: "지금도 새 프로젝트는 메모리 프로젝트로 만들 수 있습니다."
+};
 
 export function App() {
   const { theme } = useTheme();
@@ -90,6 +93,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<"library" | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
+  const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
   const [environmentMenuToken, setEnvironmentMenuToken] = useState(0);
 
@@ -144,7 +149,21 @@ export function App() {
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
 
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
-  const canPickLocation = Boolean(window.skriptApi);
+  /** preload가 오래된 빌드면 폴더 선택 메서드가 없을 수 있어 메서드까지 확인합니다. */
+  const canPickLocation = typeof window.skriptApi?.pickProjectLocation === "function";
+  /**
+   * Electron으로 실행 중인데 preload가 없으면 폴더 선택·저장·프로젝트 열기가
+   * 모두 조용히 막힙니다. 메모리 프로젝트로만 돌아가고 있다는 것을 바로 알려 줍니다.
+   */
+  const preloadMissing =
+    typeof navigator !== "undefined" && /Electron/i.test(navigator.userAgent) && !window.skriptApi;
+  const [preloadDismissed, setPreloadDismissed] = useState(false);
+  /** 화면에 띄울 오류: 방금 실패한 일이 있으면 그것을, 아니면 preload 경고를 보여 줍니다. */
+  const visibleError = errorNotice ?? (preloadMissing && !preloadDismissed ? PRELOAD_NOTICE : null);
+  const dismissError = () => {
+    setErrorNotice(null);
+    setPreloadDismissed(true);
+  };
 
   const diagnostics = useMemo(
     () => (activeTab && environment ? analyzeDiagnostics(activeTab.content, { environment }) : []),
@@ -206,6 +225,7 @@ export function App() {
   /** `applyOpened` : 열린 폴더/생성된 프로젝트를 편집 화면으로 올립니다. */
   const applyOpened = useCallback(
     async (opened: OpenedProject) => {
+      setErrorNotice(null);
       const parsed = parseProjectConfig(opened.configText, opened.state.root.name);
       const env = environmentOf(parsed.config);
       await loadWorkspace(opened.state);
@@ -282,7 +302,13 @@ export function App() {
       }
       await applyOpened(opened);
     } catch (error) {
-      setStatus(`프로젝트 열기 실패: ${describeError(error)}`);
+      const message = describeError(error);
+      setStatus(`프로젝트 열기 실패: ${message}`);
+      setErrorNotice({
+        title: "프로젝트를 열지 못했습니다",
+        message,
+        hint: "폴더에 접근 권한이 있는지 확인한 뒤 아래 버튼으로 다시 시도하거나, 새 프로젝트를 만들어 보세요."
+      });
     } finally {
       setBusy(false);
     }
@@ -299,7 +325,13 @@ export function App() {
         const opened = await openProjectAtPath(recent.path);
         await applyOpened(opened);
       } catch (error) {
-        setStatus(`프로젝트를 열지 못했습니다: ${describeError(error)}`);
+        const message = describeError(error);
+        setStatus(`프로젝트를 열지 못했습니다: ${message}`);
+        setErrorNotice({
+          title: `'${recent.name}' 프로젝트를 열지 못했습니다`,
+          message,
+          hint: `${recent.path} · 실패한 항목은 최근 목록에서 지웠습니다. 다른 폴더를 고르려면 '프로젝트 열기'를 쓰세요.`
+        });
         setRecents((previous) => forgetProject(previous, recent.id));
       } finally {
         setBusy(false);
@@ -376,6 +408,7 @@ export function App() {
     setEnvironment(null);
     setProjectName("");
     setProjectCreatedAt(null);
+    setErrorNotice(null);
     setStatus("새 프로젝트를 만들거나 최근 프로젝트를 여세요.");
   }, [closeWorkspace]);
 
@@ -447,6 +480,53 @@ export function App() {
     },
     [activeTab, environment, handleOpenProject, openSettings, saveTab, startNewFile, workspace]
   );
+
+  /**
+   * Electron 앱 메뉴(파일·편집·보기·도움말)에서 온 액션을 앱의 실제 동작에 연결합니다.
+   * preload가 오래된 빌드면 onMenuAction이 없을 수 있어 메서드까지 확인합니다.
+   */
+  useEffect(() => {
+    const api = window.skriptApi;
+    if (!api || typeof api.onMenuAction !== "function") {
+      return;
+    }
+    return api.onMenuAction((action) => {
+      switch (action) {
+        case "new-project":
+          setNewProjectOpen(true);
+          return;
+        case "open-project":
+          void handleOpenProject();
+          return;
+        case "new-file":
+          runToolShortcut("new-file");
+          return;
+        case "save":
+          runToolShortcut("save-file");
+          return;
+        case "save-as":
+          void saveTabAs();
+          return;
+        case "toggle-sidebar":
+          runToolShortcut("toggle-sidebar");
+          return;
+        case "toggle-inspector":
+          runToolShortcut("toggle-inspector");
+          return;
+        case "open-tutorial":
+          runToolShortcut("open-tutorial");
+          return;
+        case "open-settings":
+          runToolShortcut("open-settings");
+          return;
+        case "check-updates":
+          void checkUpdates();
+          return;
+        default:
+          return;
+      }
+    });
+  }, [checkUpdates, handleOpenProject, runToolShortcut, saveTabAs]);
 
   /**
    * 사용자 단축키는 캡처 단계에서 먼저 처리합니다.
@@ -593,6 +673,8 @@ export function App() {
           recents={recents}
           busy={busy}
           status={status}
+          error={visibleError}
+          onDismissError={dismissError}
           onNewProject={() => setNewProjectOpen(true)}
           onOpenProject={() => void handleOpenProject()}
           onOpenRecent={(recent) => void handleOpenRecent(recent)}
@@ -605,6 +687,15 @@ export function App() {
         />
       ) : (
         <div className="app-shell">
+          {visibleError && (
+            <div className="error-banner-float">
+              <ErrorBanner
+                notice={visibleError}
+                onDismiss={dismissError}
+                retry={{ label: "프로젝트 열기 다시 시도", run: () => void handleOpenProject() }}
+              />
+            </div>
+          )}
           <header className="topbar">
             <button className="brand brand-button" title="시작 화면으로 (프로젝트 목록)" onClick={requestGoHome}>
               <span className="brand-mark">S</span>
@@ -837,7 +928,15 @@ export function App() {
         canPickLocation={canPickLocation}
         defaultName="새 프로젝트"
         onClose={() => setNewProjectOpen(false)}
-        onPickLocation={async () => (window.skriptApi ? window.skriptApi.pickProjectLocation() : null)}
+        onPickLocation={async () => {
+          const api = window.skriptApi;
+          if (!api || typeof api.pickProjectLocation !== "function") {
+            throw new Error(
+              "이 빌드에는 폴더 선택 기능이 없습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요."
+            );
+          }
+          return api.pickProjectLocation();
+        }}
         onCreate={handleCreateProject}
       />
 

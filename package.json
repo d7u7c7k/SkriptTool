@@ -11,8 +11,9 @@
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:5173 && node scripts/start-electron.mjs\"",
-    "build": "node -e \"require('fs').rmSync('dist-electron',{recursive:true,force:true})\" && tsc && vite build && tsc -p electron/tsconfig.json",
+    "dev": "npm run build:electron && concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:5173 && node scripts/start-electron.mjs\"",
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "build": "node -e \"require('fs').rmSync('dist-electron',{recursive:true,force:true})\" && tsc && vite build && npm run build:electron",
     "verify:completion": "esbuild scripts/verify-completion.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-completion.cjs --log-level=warning && node node_modules/.cache/verify-completion.cjs",
     "preview": "vite preview --host 127.0.0.1",
     "electron": "node scripts/start-electron.mjs",

@@ -1,11 +1,16 @@
 import { ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { relativeTime } from "../project/recents";
 import type { RecentProject } from "../project/types";
+import type { ErrorNotice } from "../lib/errors";
+import { ErrorBanner } from "../ui/ErrorBanner";
 
 type Props = {
   recents: RecentProject[];
   busy: boolean;
   status: string;
+  /** 프로젝트 열기·최근 프로젝트 실패처럼 하단 상태줄에만 두면 놓치는 오류 */
+  error: ErrorNotice | null;
+  onDismissError: () => void;
   onNewProject: () => void;
   onOpenProject: () => void;
   onOpenRecent: (recent: RecentProject) => void;
@@ -21,6 +26,8 @@ export function LauncherScreen({
   recents,
   busy,
   status,
+  error,
+  onDismissError,
   onNewProject,
   onOpenProject,
   onOpenRecent,
@@ -44,6 +51,12 @@ export function LauncherScreen({
           <SettingsIcon size={16} />
         </button>
       </header>
+
+      {error && (
+        <div className="error-banner-slot">
+          <ErrorBanner notice={error} onDismiss={onDismissError} retry={{ label: "프로젝트 열기 다시 시도", run: onOpenProject }} />
+        </div>
+      )}
 
       <div className="launcher-body">
         <section className="launcher-hero">

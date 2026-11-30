@@ -210,10 +210,24 @@ export type OpenedProject = {
   configText: string | null;
 };
 
+/**
+ * preload가 오래된 빌드라 메서드가 없으면 "xxx is not a function" 대신
+ * 무엇을 해야 하는지 알려 줍니다. (dist-electron이 낡았을 때 생기는 문제)
+ */
+function requireApiMethod(api: SkriptApi, method: string, feature: string): void {
+  const value = (api as unknown as Record<string, unknown>)[method];
+  if (typeof value !== "function") {
+    throw new Error(
+      `${feature} 기능을 이 빌드에서 찾지 못했습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.`
+    );
+  }
+}
+
 /** 폴더 선택 다이얼로그로 프로젝트를 엽니다. */
 export async function openProjectFolder(): Promise<OpenedProject | null> {
   const api = window.skriptApi;
   if (api) {
+    requireApiMethod(api, "openProject", "프로젝트 열기");
     const opened = await api.openProject();
     if (!opened) {
       return null;
@@ -243,6 +257,7 @@ export async function openProjectAtPath(targetPath: string): Promise<OpenedProje
   if (!api) {
     throw new Error("경로로 프로젝트를 여는 기능은 데스크톱 앱에서만 지원합니다.");
   }
+  requireApiMethod(api, "openProjectAt", "최근 프로젝트 열기");
   const opened = await api.openProjectAt(targetPath);
   return {
     state: { kind: "electron", root: opened.root, tree: opened.tree },
@@ -261,6 +276,7 @@ export async function createProjectOnDisk(
   if (!api) {
     throw new Error("폴더에 프로젝트를 만드는 기능은 데스크톱 앱에서만 지원합니다.");
   }
+  requireApiMethod(api, "createProject", "새 프로젝트 만들기");
   const created = await api.createProject(parentPath, folderName, configText, mainContent);
   return {
     state: { kind: "electron", root: created.root, tree: created.tree },

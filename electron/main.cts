@@ -1,4 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions,
+  type OpenDialogOptions,
+  type SaveDialogOptions
+} from "electron";
 import { autoUpdater } from "electron-updater";
 import type { ProgressInfo, UpdateInfo } from "electron-updater";
 import fs from "node:fs/promises";
@@ -16,6 +25,9 @@ const SKIP_DIRECTORIES = new Set(["node_modules", "dist", "dist-electron", "rele
 const MAX_DEPTH = 6;
 const CONFIG_FILE = ".skripttool.json";
 const MAIN_FILE = "main.sk";
+
+/** 다이얼로그의 부모 창으로 쓸 주 창. 창을 닫으면 비웁니다. */
+let mainWindow: BrowserWindow | null = null;
 
 /* ---------------- 자동 업데이트 (electron-updater) ---------------- */
 
@@ -217,6 +229,8 @@ function sanitizeFolderName(input: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^\.+/, "")
+    // Windows는 폴더 이름 끝의 마침표와 공백을 허용하지 않습니다.
+    .replace(/[. ]+$/, "")
     .trim();
   if (!cleaned) {
     throw new Error("프로젝트 이름에 쓸 수 있는 글자가 없습니다. 다른 이름을 입력해 주세요.");
@@ -233,7 +247,8 @@ function createWindow() {
     title: "SkriptTool v2",
     backgroundColor: "#0d1015",
     show: false,
-    autoHideMenuBar: true,
+    // 앱 메뉴(파일·편집·보기·도움말)가 항상 보이도록 자동 숨김을 끕니다.
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -242,37 +257,195 @@ function createWindow() {
     }
   });
 
+  mainWindow = window;
   window.once("ready-to-show", () => window.show());
+  window.on("closed", () => {
+    if (mainWindow === window) {
+      mainWindow = null;
+    }
+  });
 
   if (isDev) {
     void window.loadURL(process.env.VITE_DEV_SERVER_URL!);
   } else {
     void window.loadFile(path.join(__dirname, "../dist/index.html"));
   }
+
+  return window;
 }
 
-ipcMain.handle("project:pickParent", async () => {
-  const result = await dialog.showOpenDialog({
-    title: "새 프로젝트를 만들 상위 폴더 선택",
-    buttonLabel: "이 폴더 선택",
-    properties: ["openDirectory", "createDirectory"]
-  });
+/* ---------------- 앱 메뉴 (파일 · 편집 · 보기 · 도움말) ---------------- */
+
+/** 렌더러(App.tsx)가 처리하는 메뉴 액션 id */
+type MenuAction =
+  | "new-project"
+  | "open-project"
+  | "new-file"
+  | "save"
+  | "save-as"
+  | "toggle-sidebar"
+  | "toggle-inspector"
+  | "open-tutorial"
+  | "open-settings"
+  | "check-updates";
+
+function sendMenuAction(action: MenuAction) {
+  const target = BrowserWindow.getFocusedWindow() ?? mainWindow;
+  if (target && !target.isDestroyed()) {
+    target.webContents.send("menu:action", action);
+  }
+}
+
+/**
+ * 메뉴 항목 하나. 억셀러레이터를 메뉴가 직접 등록하면 렌더러의 키 처리와
+ * 두 번 실행될 수 있으므로, 렌더러가 이미 처리하는 키는 `register`를 끕니다.
+ * (메뉴에는 단축키가 그대로 보입니다)
+ */
+function menuItem(
+  label: string,
+  action: MenuAction,
+  accelerator?: string,
+  register = true
+): MenuItemConstructorOptions {
+  const item: MenuItemConstructorOptions = { label, click: () => sendMenuAction(action) };
+  if (accelerator) {
+    item.accelerator = accelerator;
+    item.registerAccelerator = register;
+  }
+  return item;
+}
+
+function buildAppMenu(): Menu {
+  // Electron은 템플릿 객체를 정규화하며 손볼 수 있어, 구분선도 매번 새로 만듭니다.
+  const separator = (): MenuItemConstructorOptions => ({ type: "separator" });
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: "파일",
+      submenu: [
+        menuItem("새 프로젝트 만들기", "new-project", "CmdOrCtrl+Shift+N"),
+        menuItem("프로젝트 열기…", "open-project", "CmdOrCtrl+O", false),
+        separator(),
+        menuItem("새 파일", "new-file", "CmdOrCtrl+N", false),
+        menuItem("저장", "save", "CmdOrCtrl+S", false),
+        menuItem("다른 이름으로 저장…", "save-as", "CmdOrCtrl+Alt+S", false),
+        separator(),
+        { role: "quit", label: "종료" }
+      ]
+    },
+    {
+      label: "편집",
+      submenu: [
+        { role: "undo", label: "실행 취소" },
+        { role: "redo", label: "다시 실행" },
+        separator(),
+        { role: "cut", label: "잘라내기" },
+        { role: "copy", label: "복사" },
+        { role: "paste", label: "붙여넣기" },
+        { role: "selectAll", label: "모두 선택" }
+      ]
+    },
+    {
+      label: "보기",
+      submenu: [
+        menuItem("사이드바 토글", "toggle-sidebar", "CmdOrCtrl+B", false),
+        menuItem("코드 흐름 토글", "toggle-inspector", "CmdOrCtrl+Shift+I", false),
+        separator(),
+        menuItem("캠페인 튜토리얼", "open-tutorial", "CmdOrCtrl+Shift+T"),
+        menuItem("설정…", "open-settings", "CmdOrCtrl+,"),
+        separator(),
+        { role: "toggleDevTools", label: "개발자 도구" }
+      ]
+    },
+    {
+      label: "도움말",
+      submenu: [menuItem("업데이트 확인…", "check-updates")]
+    }
+  ];
+
+  if (process.platform === "darwin") {
+    template.unshift({
+      label: app.name,
+      submenu: [{ role: "about" }, separator(), { role: "hide" }, { role: "quit" }]
+    });
+  }
+
+  return Menu.buildFromTemplate(template);
+}
+
+/* ---------------- 다이얼로그 공통 (부모 창 · 오류 문구) ---------------- */
+
+function errorMessage(error: unknown, fallback = "알 수 없는 오류가 발생했습니다."): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return typeof error === "string" && error.trim() ? error : fallback;
+}
+
+/**
+ * Windows에서 부모 창 없이 다이얼로그를 띄우면 창 뒤에 가려지거나
+ * 포커스를 잃어 '아무 일도 안 일어난 것'처럼 보입니다. 항상 부모 창을 넘깁니다.
+ */
+function dialogParent(): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed()) {
+    return focused;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return mainWindow;
+  }
+  return undefined;
+}
+
+async function askOpenDirectory(options: OpenDialogOptions): Promise<string | null> {
+  const parent = dialogParent();
+  let result;
+  try {
+    result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  } catch (error) {
+    throw new Error(`폴더 선택 창을 열지 못했습니다: ${errorMessage(error)}`);
+  }
   if (result.canceled || result.filePaths.length === 0) {
     return null;
   }
   return path.resolve(result.filePaths[0]);
+}
+
+async function askSaveFile(options: SaveDialogOptions): Promise<string | null> {
+  const parent = dialogParent();
+  let result;
+  try {
+    result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+  } catch (error) {
+    throw new Error(`저장 창을 열지 못했습니다: ${errorMessage(error)}`);
+  }
+  if (result.canceled || !result.filePath) {
+    return null;
+  }
+  return path.resolve(result.filePath);
+}
+
+ipcMain.handle("project:pickParent", async () => {
+  return askOpenDirectory({
+    title: "새 프로젝트를 만들 상위 폴더 선택",
+    buttonLabel: "이 폴더 선택",
+    properties: ["openDirectory", "createDirectory"]
+  });
 });
 
 ipcMain.handle(
   "project:create",
   async (_event, parentPath: string, folderName: string, configText: string, mainContent: string) => {
-    const parent = path.resolve(String(parentPath));
+    if (typeof parentPath !== "string" || !parentPath.trim()) {
+      throw new Error("저장 위치가 선택되지 않았습니다. 폴더를 다시 선택해 주세요.");
+    }
+
+    const parent = path.resolve(parentPath);
     const parentStats = await fs.stat(parent).catch(() => null);
     if (!parentStats || !parentStats.isDirectory()) {
       throw new Error("상위 폴더를 찾을 수 없습니다. 저장 위치를 다시 선택해 주세요.");
     }
 
-    const folder = sanitizeFolderName(String(folderName));
+    const folder = sanitizeFolderName(String(folderName ?? ""));
     const root = path.join(parent, folder);
     if (!isInside(parent, root) || root === parent) {
       throw new Error("프로젝트 폴더 경로가 올바르지 않습니다.");
@@ -283,59 +456,78 @@ ipcMain.handle(
       if (!existing.isDirectory()) {
         throw new Error(`같은 이름의 파일이 이미 있습니다: ${folder}`);
       }
-      const entries = await fs.readdir(root);
+      const entries = await fs.readdir(root).catch(() => []);
       if (entries.length > 0) {
         throw new Error(`"${folder}" 폴더가 이미 있고 비어 있지 않습니다. 다른 이름을 써 주세요.`);
       }
-    } else {
-      await fs.mkdir(root, { recursive: true });
     }
 
-    await fs.writeFile(path.join(root, CONFIG_FILE), configText, "utf8");
-    await fs.writeFile(path.join(root, MAIN_FILE), mainContent, "utf8");
+    try {
+      if (!existing) {
+        await fs.mkdir(root, { recursive: true });
+      }
+      await fs.writeFile(path.join(root, CONFIG_FILE), String(configText ?? ""), "utf8");
+      await fs.writeFile(path.join(root, MAIN_FILE), String(mainContent ?? ""), "utf8");
+    } catch (error) {
+      throw new Error(
+        `프로젝트 폴더에 파일을 쓰지 못했습니다: ${errorMessage(error)} — 쓰기 권한이 있는 다른 위치를 선택해 주세요.`
+      );
+    }
 
     allowedRoots.add(root);
     const tree = await buildTree(root);
-    return { root: { name: path.basename(root), path: root }, tree, config: configText };
+    return { root: { name: path.basename(root), path: root }, tree, config: String(configText ?? "") };
   }
 );
 
 ipcMain.handle("project:open", async () => {
-  const result = await dialog.showOpenDialog({
+  const rootPath = await askOpenDirectory({
     title: "Skript 프로젝트 폴더 열기",
     buttonLabel: "프로젝트 열기",
     properties: ["openDirectory"]
   });
 
-  if (result.canceled || result.filePaths.length === 0) {
+  if (!rootPath) {
     return null;
   }
 
-  const rootPath = path.resolve(result.filePaths[0]);
-  allowedRoots.add(rootPath);
-  const tree = await buildTree(rootPath);
-  return {
-    root: { name: path.basename(rootPath), path: rootPath },
-    tree,
-    config: await readConfigText(rootPath)
-  };
+  try {
+    allowedRoots.add(rootPath);
+    const tree = await buildTree(rootPath);
+    return {
+      root: { name: path.basename(rootPath), path: rootPath },
+      tree,
+      config: await readConfigText(rootPath)
+    };
+  } catch (error) {
+    allowedRoots.delete(rootPath);
+    throw new Error(`프로젝트 폴더를 읽지 못했습니다: ${errorMessage(error)}`);
+  }
 });
 
 ipcMain.handle("project:openAt", async (_event, targetPath: string) => {
   // 최근 프로젝트 목록에서 바로 여는 경로입니다. 렌더러는 로컬 앱 코드뿐이고,
   // 실제로 존재하는 폴더만 열리도록 여기서 한 번 더 확인합니다.
-  const rootPath = path.resolve(String(targetPath));
+  if (typeof targetPath !== "string" || !targetPath.trim()) {
+    throw new Error("프로젝트 경로가 비어 있습니다.");
+  }
+  const rootPath = path.resolve(targetPath);
   const stats = await fs.stat(rootPath).catch(() => null);
   if (!stats || !stats.isDirectory()) {
     throw new Error("프로젝트 폴더를 찾을 수 없습니다. 이동되었거나 삭제되었을 수 있습니다.");
   }
-  allowedRoots.add(rootPath);
-  const tree = await buildTree(rootPath);
-  return {
-    root: { name: path.basename(rootPath), path: rootPath },
-    tree,
-    config: await readConfigText(rootPath)
-  };
+  try {
+    allowedRoots.add(rootPath);
+    const tree = await buildTree(rootPath);
+    return {
+      root: { name: path.basename(rootPath), path: rootPath },
+      tree,
+      config: await readConfigText(rootPath)
+    };
+  } catch (error) {
+    allowedRoots.delete(rootPath);
+    throw new Error(`프로젝트 폴더를 읽지 못했습니다: ${errorMessage(error)}`);
+  }
 });
 
 ipcMain.handle("project:readConfig", async (_event, rootPath: string) => {
@@ -349,16 +541,15 @@ ipcMain.handle("project:writeConfig", async (_event, rootPath: string, configTex
 });
 
 ipcMain.handle("workspace:openFolder", async () => {
-  const result = await dialog.showOpenDialog({
+  const rootPath = await askOpenDirectory({
     title: "Skript 프로젝트 폴더 열기",
     properties: ["openDirectory", "createDirectory"]
   });
 
-  if (result.canceled || result.filePaths.length === 0) {
+  if (!rootPath) {
     return null;
   }
 
-  const rootPath = path.resolve(result.filePaths[0]);
   allowedRoots.add(rootPath);
   return snapshot(rootPath);
 });
@@ -418,23 +609,28 @@ ipcMain.handle("mcLibrary:pickPack", async () => pickMcLibraryPack());
 ipcMain.handle("mcLibrary:removeVersion", async (_event, versionKey: string) => removeMcLibraryVersion(versionKey));
 
 ipcMain.handle("workspace:saveAs", async (_event, suggestedName: string, content: string) => {
-  const result = await dialog.showSaveDialog({
+  const suggested = String(suggestedName ?? "script");
+  const target = await askSaveFile({
     title: "Skript 파일로 저장",
-    defaultPath: suggestedName.toLowerCase().endsWith(".sk") ? suggestedName : `${suggestedName}.sk`,
+    defaultPath: suggested.toLowerCase().endsWith(".sk") ? suggested : `${suggested}.sk`,
     filters: [{ name: "Skript", extensions: ["sk"] }]
   });
 
-  if (result.canceled || !result.filePath) {
+  if (!target) {
     return null;
   }
 
-  const target = path.resolve(result.filePath);
-  await fs.writeFile(target, content, "utf8");
+  try {
+    await fs.writeFile(target, String(content ?? ""), "utf8");
+  } catch (error) {
+    throw new Error(`파일을 저장하지 못했습니다: ${errorMessage(error)}`);
+  }
   allowedFiles.add(target);
   return { path: target, name: path.basename(target) };
 });
 
 void app.whenReady().then(() => {
+  Menu.setApplicationMenu(buildAppMenu());
   createWindow();
 
   // 설치형 앱에서는 시작 후 한 번 자동으로 새 버전을 확인합니다. (개발 모드에서는 건너뜁니다)

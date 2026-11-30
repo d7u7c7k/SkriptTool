@@ -3572,7 +3572,7 @@ kbd {
   line-height: 1.5;
 }
 
-/* ---------- v2.5 · 캠페인 튜토리얼 ---------- */
+/* ---------- v2.5 개선 · 캠페인 튜토리얼 (목표 최상단 · 미션 바 · 예문) ---------- */
 
 .tutorial-overlay {
   position: fixed;
@@ -3588,7 +3588,7 @@ kbd {
   flex: 0 0 58px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
@@ -3624,6 +3624,30 @@ kbd {
   font-size: 10.5px;
 }
 
+.tutorial-guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.tutorial-guide-toggle:hover {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.tutorial-guide-toggle.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .tutorial-progress {
   flex: 1;
   display: flex;
@@ -3634,7 +3658,7 @@ kbd {
 }
 
 .tutorial-progress-bar {
-  width: min(240px, 30vw);
+  width: min(220px, 26vw);
   height: 5px;
   overflow: hidden;
   border-radius: 999px;
@@ -3655,139 +3679,274 @@ kbd {
   white-space: nowrap;
 }
 
-.tutorial-body {
-  flex: 1;
-  min-height: 0;
+/* --- 접이식 안내 (이 화면 쓰는 법 + 기본 문법 3가지) --- */
+
+.tutorial-guide {
+  flex: 0 0 auto;
   display: grid;
-  grid-template-columns: minmax(310px, 370px) minmax(0, 1fr);
-}
-
-.tutorial-side {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px 14px 24px;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.tutorial-missions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.tutorial-mission {
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
 
-.tutorial-mission-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.tutorial-mission-no {
+.tutorial-guide-title {
+  display: block;
+  margin-bottom: 7px;
   color: var(--accent);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.tutorial-mission-count {
-  color: var(--muted);
+.tutorial-guide-flow,
+.tutorial-guide-syntax {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tutorial-guide-step {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.tutorial-guide-no {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-family: var(--editor-font);
   font-size: 9.5px;
+  font-weight: 700;
 }
 
-.tutorial-mission-title {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
+.tutorial-guide-step b {
+  font-size: 10.5px;
   font-weight: 650;
 }
 
-.tutorial-mission-tagline {
-  display: block;
-  margin-top: 2px;
+.tutorial-guide-step p {
+  margin: 2px 0 0;
   color: var(--muted);
   font-size: 10px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
-.tutorial-step-list {
+.tutorial-syntax {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.tutorial-syntax pre {
+  flex: 0 0 auto;
+  max-width: 52%;
+  margin: 0;
+  padding: 5px 7px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--editor-bg);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.tutorial-syntax b {
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.tutorial-syntax p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+/* --- 상단 미션/스텝 선택 바 --- */
+
+.tutorial-nav {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 8px;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
-.tutorial-step {
+.tutorial-mission-tabs {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tutorial-mission-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 6px;
-  border-radius: 6px;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
   color: var(--muted);
-  text-align: left;
   font-size: 10.5px;
 }
 
-.tutorial-step:hover:not(:disabled) {
-  background: var(--hover);
+.tutorial-mission-tab:hover:not(.locked) {
+  border-color: var(--accent-line);
   color: var(--text);
 }
 
-.tutorial-step.active {
+.tutorial-mission-tab.active {
+  border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--text);
 }
 
-.tutorial-step.completed .tutorial-step-mark {
-  color: var(--ok);
-}
-
-.tutorial-step.locked {
+.tutorial-mission-tab.locked {
   opacity: 0.5;
 }
 
-.tutorial-step-mark {
+.tutorial-mission-tab-no {
   flex: 0 0 auto;
-  width: 14px;
-  display: grid;
-  place-items: center;
-}
-
-.tutorial-step-id {
-  flex: 0 0 auto;
-  color: var(--muted);
+  color: var(--accent);
   font-family: var(--editor-font);
-  font-size: 9.5px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
-.tutorial-step-title {
+.tutorial-mission-tab-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tutorial-brief {
+.tutorial-mission-tab-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 9px;
+}
+
+.tutorial-step-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tutorial-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.tutorial-chip:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.tutorial-chip.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.tutorial-chip.completed .tutorial-chip-mark {
+  color: var(--ok);
+}
+
+.tutorial-chip.locked {
+  opacity: 0.45;
+}
+
+.tutorial-chip-mark {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.tutorial-chip-id {
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 9px;
+}
+
+.tutorial-chip-title {
+  overflow: hidden;
+  max-width: 210px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- 본문: 왼쪽 목표·설명(고정 헤더 + 스크롤) / 오른쪽 에디터 --- */
+
+.tutorial-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(340px, 430px) minmax(0, 1fr);
+}
+
+.tutorial-side {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tutorial-brief-top {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tutorial-brief {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 28px;
 }
 
 .tutorial-brief-head h3 {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 650;
 }
 
@@ -3800,8 +3959,9 @@ kbd {
 
 .tutorial-goal {
   display: flex;
-  gap: 7px;
-  padding: 8px 9px;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-line);
   border-radius: 8px;
   background: var(--accent-soft);
   color: var(--text);
@@ -3809,14 +3969,44 @@ kbd {
 
 .tutorial-goal svg {
   flex: 0 0 auto;
-  margin-top: 1px;
+  margin-top: 2px;
   color: var(--accent);
 }
 
+.tutorial-goal strong {
+  display: block;
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
 .tutorial-goal p {
-  margin: 0;
-  font-size: 11px;
+  margin: 2px 0 0;
+  font-size: 11.5px;
   line-height: 1.55;
+}
+
+.tutorial-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tutorial-block h4 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tutorial-block h4 svg {
+  color: var(--accent);
 }
 
 .tutorial-concepts {
@@ -3829,7 +4019,47 @@ kbd {
   margin: 0;
   color: var(--muted);
   font-size: 10.5px;
-  line-height: 1.62;
+  line-height: 1.65;
+}
+
+.tutorial-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tutorial-example {
+  margin: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.tutorial-example figcaption {
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.tutorial-example pre {
+  margin: 6px 0 0;
+  padding: 7px 8px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--editor-bg);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.tutorial-example p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.55;
 }
 
 .tutorial-hints {
@@ -3870,6 +4100,10 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
 }
 
 .tutorial-checks-head {
@@ -4062,12 +4296,110 @@ kbd {
   flex: 1;
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
+  .tutorial-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .tutorial-body {
-    grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  }
+
+  .tutorial-chip-title {
+    max-width: 130px;
   }
 
   .tutorial-editor-hint {
     display: none;
+  }
+}
+
+/* ---------- 오류 알림 배너 (프로젝트 열기·저장 위치 선택 실패) ---------- */
+
+.error-banner-slot {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 8px 44px 0;
+}
+
+.error-banner-float {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  z-index: 70;
+  width: min(760px, calc(100vw - 40px));
+  transform: translateX(-50%);
+}
+
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 10px;
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.error-banner-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #f87171;
+}
+
+.error-banner-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.error-banner-body strong {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.error-banner-body p {
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.error-banner-body small {
+  display: block;
+  margin-top: 3px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ---------- 인라인 링크 버튼 (새 프로젝트 저장 위치 대안) ---------- */
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: inherit;
+  font-family: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--text);
+}
+
+@media (max-height: 820px) {
+  /* 창이 낮으면 안내 카드가 에디터를 다 먹지 않게 자체 스크롤로 묶습니다. */
+  .tutorial-guide {
+    max-height: 168px;
+    overflow-y: auto;
   }
 }

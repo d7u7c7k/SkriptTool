@@ -1,5 +1,6 @@
 import { Check, ChevronLeft, FolderOpen, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { describeError } from "../lib/errors";
 import {
   createDefaultEnvironment,
   getCompatibleSkriptReleases,
@@ -34,6 +35,10 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [environment, setEnvironment] = useState<EnvironmentConfig>(() => createDefaultEnvironment());
   const [creating, setCreating] = useState(false);
+  /** 폴더 선택 창을 여는 동안 중복 클릭과 중복 다이얼로그를 막습니다. */
+  const [picking, setPicking] = useState(false);
+  /** 저장 위치 없이 메모리 프로젝트로 시작하기 */
+  const [skipLocation, setSkipLocation] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,6 +50,8 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
     setParentPath(null);
     setEnvironment(createDefaultEnvironment());
     setCreating(false);
+    setPicking(false);
+    setSkipLocation(false);
     setError(null);
   }, [defaultName, open]);
 
@@ -62,13 +69,28 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
   }
 
   const trimmedName = sanitizeName(name).trim();
-  const stepOneValid = trimmedName.length > 0 && (!canPickLocation || Boolean(parentPath));
+  const stepOneValid = trimmedName.length > 0 && (!canPickLocation || skipLocation || Boolean(parentPath));
 
   const pickLocation = async () => {
-    const picked = await onPickLocation();
-    if (picked) {
-      setParentPath(picked);
-      setError(null);
+    if (picking) {
+      return;
+    }
+    setPicking(true);
+    setError(null);
+    try {
+      const picked = await onPickLocation();
+      if (picked) {
+        setParentPath(picked);
+        setSkipLocation(false);
+        setError(null);
+      }
+      // 취소한 경우는 오류가 아니므로 아무것도 하지 않습니다.
+    } catch (failure) {
+      setError(
+        `저장 위치를 고르지 못했습니다: ${describeError(failure)} — 아래 '저장 위치 없이 시작'으로도 계속할 수 있습니다.`
+      );
+    } finally {
+      setPicking(false);
     }
   };
 
@@ -89,15 +111,15 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
   };
 
   const submit = async () => {
-    if (!stepOneValid || creating) {
+    if (!stepOneValid || creating || picking) {
       return;
     }
     setCreating(true);
     setError(null);
     try {
-      await onCreate({ name: trimmedName, parentPath, environment });
+      await onCreate({ name: trimmedName, parentPath: skipLocation ? null : parentPath, environment });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "프로젝트를 만들지 못했습니다.");
+      setError(describeError(failure));
       setCreating(false);
     }
   };
@@ -153,16 +175,35 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
               {canPickLocation ? (
                 <div className="field">
                   <span>저장 위치</span>
-                  <div className="np-path-row">
-                    <input readOnly value={parentPath ?? ""} placeholder="상위 폴더를 선택하세요" />
-                    <button className="ghost-btn" onClick={() => void pickLocation()}>
-                      <FolderOpen size={14} /> 폴더 선택
-                    </button>
-                  </div>
-                  <small className="np-hint">
-                    선택한 폴더 아래에 <code>{trimmedName || "프로젝트"}</code> 폴더를 만들고{" "}
-                    <code>main.sk</code>, <code>.skripttool.json</code>을 저장합니다.
-                  </small>
+                  {skipLocation ? (
+                    <div className="np-notice">
+                      저장 위치 없이 <strong>메모리 프로젝트</strong>로 만듭니다. 앱을 닫으면 사라지므로 나중에 ‘다른 이름으로 저장’으로 꺼내 두세요.{" "}
+                      <button className="link-btn" type="button" onClick={() => setSkipLocation(false)}>
+                        폴더에 저장하기
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="np-path-row">
+                        <input readOnly value={parentPath ?? ""} placeholder="상위 폴더를 선택하세요" />
+                        <button className="ghost-btn" onClick={() => void pickLocation()} disabled={picking || creating}>
+                          {picking ? <Loader2 size={14} className="spin" /> : <FolderOpen size={14} />}
+                          {picking ? "여는 중…" : "폴더 선택"}
+                        </button>
+                      </div>
+                      <small className="np-hint">
+                        선택한 폴더 아래에 <code>{trimmedName || "프로젝트"}</code> 폴더를 만들고{" "}
+                        <code>main.sk</code>, <code>.skripttool.json</code>을 저장합니다.
+                      </small>
+                      <small className="np-hint">
+                        폴더 선택 창이 열리지 않으면{" "}
+                        <button className="link-btn" type="button" onClick={() => setSkipLocation(true)}>
+                          저장 위치 없이 시작
+                        </button>
+                        해도 됩니다.
+                      </small>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="np-notice">
@@ -270,7 +311,7 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
                 권장: Minecraft {environment.minecraftVersion} · Skript{" "}
                 {getRecommendedSkriptVersion(environment.minecraftVersion)}
               </span>
-              <button className="primary-btn" disabled={!stepOneValid} onClick={() => setStep(2)}>
+              <button className="primary-btn" disabled={!stepOneValid || picking} onClick={() => setStep(2)}>
                 다음
               </button>
             </>
