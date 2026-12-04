@@ -101,6 +101,22 @@ function slotLines(slot: ShopSlot, rows: ShopRows): string[] {
   return lines;
 }
 
+/** 한글 단어의 마지막 글자에 받침이 있는지 (조사 이/가 선택용) */
+export function hasBatchim(word: string): boolean {
+  const last = word.trim().slice(-1);
+  const code = last.charCodeAt(0);
+  if (!Number.isFinite(code) || code < 0xac00 || code > 0xd7a3) {
+    return false;
+  }
+  return (code - 0xac00) % 28 !== 0;
+}
+
+/** "코인이" / "머니가" 처럼 받침에 맞는 주격 조사를 붙입니다. */
+export function withSubjectParticle(word: string): string {
+  const clean = word.trim() || "코인";
+  return `${clean}${hasBatchim(clean) ? "이" : "가"}`;
+}
+
 /**
  * GUI 상점 스크립트를 만듭니다.
  *
@@ -151,9 +167,9 @@ export function buildShopScript(spec: ShopSpec): string {
       lines.push(`      if ${currencyVar} is greater than or equal to ${price}:`);
       lines.push(`        remove ${price} from ${currencyVar}`);
       lines.push(`        give ${amount} ${cleanText(slot.material) || "stone"} to player`);
-      lines.push(`        send "&a${shownName}을(를) 구매했습니다." to player`);
+      lines.push(`        send "&a구매 완료: ${shownName} x${amount}" to player`);
       lines.push(`      else:`);
-      lines.push(`        send "&c${currency}이(가) 부족합니다. (필요: ${price})" to player`);
+      lines.push(`        send "&c${withSubjectParticle(currency)} 부족합니다. (필요: ${price})" to player`);
     }
     lines.push(`      stop`);
   }

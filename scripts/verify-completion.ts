@@ -1359,6 +1359,12 @@ section("15. 도구 팔레트 빌더");
   check("슬롯 번호로 분기한다", shop.includes("if index of event-slot is 0:") && shop.includes("if index of event-slot is 4:"));
   check("구매는 화폐 변수로 검사하고 차감한다", shop.includes("{코인::%player's uuid%} is greater than or equal to 100") && shop.includes("remove 100 from {코인::%player's uuid%}"));
   check("구매하면 아이템을 준다", shop.includes("give 1 diamond to player"));
+  check("안내 문구에 어색한 '을(를)'이 남지 않는다", !/을\(를\)|이\(가\)/.test(shop), shop.split("\n").find((line) => /을\(를\)|이\(가\)/.test(line)));
+  check("화폐 이름 받침에 맞춰 조사를 고른다", (() => {
+    const coin = buildShopScript({ ...spec, currency: "코인", slots: [spec.slots[0]] });
+    const money = buildShopScript({ ...spec, currency: "머니", slots: [spec.slots[0]] });
+    return coin.includes("코인이 부족합니다") && money.includes("머니가 부족합니다");
+  })(), "조사 선택");
   check("메시지 동작은 send로 나온다", shop.includes('send "&a맛있어요" to player'));
   check("명령어 동작은 player가 실행한다", shop.includes('make player execute command "/spawn"'));
   check("동작마다 stop으로 아래 분기를 막는다", (shop.match(/      stop/g) ?? []).length === 3, String((shop.match(/      stop/g) ?? []).length));
