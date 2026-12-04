@@ -1,6 +1,7 @@
 import type { Monaco } from "@monaco-editor/react";
 import type { languages } from "monaco-editor";
 import { findAddonPackage, type EnvironmentConfig } from "./catalog";
+import { keywordSpecs } from "./editor/completion/keywords";
 import { buildCompletionCandidates, hoverForWord, type CompletionCandidate } from "./editor/completion/suggest";
 import { extractSymbols, type CompletionDocument } from "./editor/completion/symbols";
 
@@ -220,9 +221,42 @@ export function registerSkriptLanguage(monaco: Monaco) {
         return kind.Function;
       case "option":
         return kind.Constant;
+      case "keyword":
+        return kind.Keyword;
+      case "expression":
+        return kind.Value;
       default:
         return kind.Snippet;
     }
+  };
+
+  /**
+   * 후보 생성이 도중에 실패해도 목록이 통째로 비지 않도록 기본 키워드만이라도 내려보냅니다.
+   * (자동완성이 "아무것도 안 뜨는" 상황을 막는 안전망입니다.)
+   */
+  const fallbackSuggestions = (position: { lineNumber: number; column: number }, linePrefix: string) => {
+    const indent = linePrefix.length - linePrefix.trimStart().length;
+    const where = indent === 0 ? "root" : "body";
+    return keywordSpecs
+      .filter((spec) => spec.where === "any" || spec.where === where)
+      .map((spec) => ({
+        label: spec.label,
+        kind: spec.group === "expression" ? monaco.languages.CompletionItemKind.Value : monaco.languages.CompletionItemKind.Keyword,
+        detail: spec.detail,
+        documentation: { value: spec.doc },
+        insertText: spec.insert,
+        insertTextRules: spec.insert.includes("${")
+          ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
+          : undefined,
+        filterText: [spec.label, spec.insert, ...(spec.match ?? [])].join(" "),
+        sortText: spec.label,
+        range: {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: position.column,
+          endColumn: position.column
+        }
+      }));
   };
 
   monaco.languages.registerCompletionItemProvider(LANG_ID, {
@@ -231,18 +265,24 @@ export function registerSkriptLanguage(monaco: Monaco) {
       const lineContent = model.getLineContent(position.lineNumber);
       const linePrefix = lineContent.slice(0, position.column - 1);
       const word = model.getWordUntilPosition(position);
-      const candidates = buildCompletionCandidates({
-        environment: completionProject,
-        documents: currentDocuments(model),
-        activePath: completionActivePath,
-        line: position.lineNumber,
-        column: position.column,
-        linePrefix,
-        word: word.word,
-        wordStartColumn: word.startColumn,
-        // `{` 를 칠 때 에디터가 `}` 를 자동으로 닫아 두었는지 확인합니다.
-        nextChar: lineContent.charAt(position.column - 1)
-      });
+      let candidates: CompletionCandidate[];
+      try {
+        candidates = buildCompletionCandidates({
+          environment: completionProject,
+          documents: currentDocuments(model),
+          activePath: completionActivePath,
+          line: position.lineNumber,
+          column: position.column,
+          linePrefix,
+          word: word.word,
+          wordStartColumn: word.startColumn,
+          // `{` 를 칠 때 에디터가 `}` 를 자동으로 닫아 두었는지 확인합니다.
+          nextChar: lineContent.charAt(position.column - 1)
+        });
+      } catch {
+        // 후보를 만들다 실패해도 기본 키워드는 계속 뜨도록 합니다.
+        return { suggestions: fallbackSuggestions(position, linePrefix) };
+      }
 
       const suggestions = candidates.map((candidate) => ({
         label: candidate.label,

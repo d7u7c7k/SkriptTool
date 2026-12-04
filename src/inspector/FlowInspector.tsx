@@ -1,6 +1,6 @@
 import { Braces, CircleDot, Info, Lightbulb } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { buildFlow, analyzeSkript, findTriggerAtLine, summarizeVariables } from "./analyzeFlow";
+import { buildFlow, analyzeSkript, findTriggerAtLine, rolesLegend, summarizeVariables } from "./analyzeFlow";
 
 type Props = {
   fileName: string;
@@ -25,6 +25,7 @@ export function FlowInspector({ fileName, content, cursorLine, onJump }: Props) 
   const selected = analysis.triggers.find((trigger) => trigger.id === selectedId) ?? cursorTrigger ?? analysis.triggers[0];
 
   const flow = useMemo(() => (selected ? buildFlow(content, selected) : []), [content, selected]);
+  const roles = useMemo(() => (selected ? rolesLegend(selected) : []), [selected]);
 
   const variables = useMemo(() => {
     if (scope === "file" || !selected) {
@@ -90,6 +91,17 @@ export function FlowInspector({ fileName, content, cursorLine, onJump }: Props) 
               <span>실행 흐름</span>
               <span className="inspector-count">{flow.length - 1}단계</span>
             </div>
+            {roles.length > 0 && (
+              <div className="flow-roles" aria-label="이 흐름에서 쓰는 역할 이름">
+                {roles.map((role) => (
+                  <span className="flow-role" key={role.raw}>
+                    <code>{role.raw}</code>
+                    <span className="flow-role-arrow">→</span>
+                    <span className="flow-role-label">{role.label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="flow-path">
               {flow.map((step, index) => (
                 <button

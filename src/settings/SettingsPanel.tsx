@@ -1,6 +1,7 @@
 import { Check, Palette, RefreshCw, RotateCcw, Save, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fontChoices } from "../theme/presets";
+import { ThemePreview } from "../theme/ThemePreview";
 import { useTheme } from "../theme/ThemeProvider";
 import type { ThemeColors } from "../theme/types";
 import { McLibrarySection } from "./McLibrarySection";
@@ -78,6 +79,9 @@ export function SettingsPanel({
 }: Props) {
   const { theme, presets, activeId, custom, selectPreset, updateCustom, startCustomFrom, resetCustom, commitCustom } = useTheme();
   const libraryRef = useRef<HTMLElement>(null);
+  /** 테마 카드를 눌렀을 때 바로 적용하지 않고 미리보기만 보여 줍니다. */
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewTheme = previewId ? presets.find((preset) => preset.id === previewId) ?? null : null;
 
   useEffect(() => {
     if (!open) {
@@ -143,11 +147,11 @@ export function SettingsPanel({
               {presets.map((preset) => (
                 <button
                   key={preset.id}
-                  className={`preset-card ${activeId === preset.id ? "active" : ""}`}
-                  onClick={() => {
-                    selectPreset(preset.id);
-                    onStatus(`${preset.name} 테마 적용`);
-                  }}
+                  className={`preset-card ${activeId === preset.id ? "active" : ""} ${
+                    previewId === preset.id ? "previewing" : ""
+                  }`}
+                  onClick={() => setPreviewId(preset.id)}
+                  title="누르면 미리보기를 보여 줍니다. 적용은 미리보기에서 결정합니다."
                 >
                   <span className="preset-swatches">
                     <i style={{ background: preset.colors.background }} />
@@ -163,6 +167,23 @@ export function SettingsPanel({
                 </button>
               ))}
             </div>
+
+            {previewTheme ? (
+              <ThemePreview
+                theme={previewTheme}
+                active={activeId === previewTheme.id}
+                onApply={() => {
+                  selectPreset(previewTheme.id);
+                  setPreviewId(null);
+                  onStatus(`${previewTheme.name} 테마를 적용했습니다.`);
+                }}
+                onCancel={() => setPreviewId(null)}
+              />
+            ) : (
+              <p className="theme-preview-tip">
+                테마 카드를 누르면 그 테마의 코드·패널 색을 미리 볼 수 있습니다. 적용은 미리보기 카드에서 결정합니다.
+              </p>
+            )}
           </section>
 
           <section className="settings-section">

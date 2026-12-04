@@ -133,6 +133,35 @@ export type DiagnosticContext = {
   environment?: EnvironmentConfig;
 };
 
+/** 블록 제목 종류를 사람이 읽는 이름으로 */
+function headerRoleLabel(code: string): string {
+  if (/^on\s/i.test(code)) {
+    return "이벤트 제목";
+  }
+  if (/^command\s/i.test(code)) {
+    return "명령어 제목";
+  }
+  if (/^function\s/i.test(code)) {
+    return "함수 제목";
+  }
+  if (/^every\s/i.test(code)) {
+    return "주기 트리거 제목";
+  }
+  if (/^(if|else if|unless)\b/i.test(code)) {
+    return "조건 블록 제목";
+  }
+  if (/^(loop|while)\b/i.test(code)) {
+    return "반복 블록 제목";
+  }
+  if (/^else\b/i.test(code)) {
+    return "else 블록";
+  }
+  if (/^options\b/i.test(code)) {
+    return "options 블록 제목";
+  }
+  return "블록 제목";
+}
+
 /**
  * 순수 정적 분석 진단기.
  * 서버를 실행하지 않고, 문법·버전·애드온·최적화 포인트를 줄 단위로 찾아냅니다.
@@ -153,13 +182,22 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
   const seen = new Set<string>();
   let tabIndentLine: number | null = null;
   let spaceIndentLine: number | null = null;
+  /** 바로 위 줄이 콜론만 빠진 블록 제목이면, 그 아래 줄의 들여쓰기 오류는 같은 원인입니다. */
+  let pendingColonIssue: { line: number; text: string } | null = null;
 
   const add = (
     line: number,
     severity: DiagnosticSeverity,
     category: DiagnosticCategory,
     message: string,
-    extra?: { tip?: string; example?: string; addonId?: string; addonName?: string; fix?: Diagnostic["fix"] }
+    extra?: {
+      tip?: string;
+      example?: string;
+      addonId?: string;
+      addonName?: string;
+      fix?: Diagnostic["fix"];
+      lineText?: string;
+    }
   ) => {
     const key = `${line}:${category}:${message}`;
     if (seen.has(key)) {
@@ -172,6 +210,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
       severity,
       category,
       message,
+      lineText: extra?.lineText,
       tip: extra?.tip,
       example: extra?.example,
       addonId: extra?.addonId,
@@ -182,14 +221,16 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
 
   const closeFrame = (frame: Frame) => {
     if (frame.kind === "command" && !frame.triggerSeen) {
-      add(frame.line, "error", "syntax", "command 블록에 trigger: 섹션이 없습니다.", {
-        tip: "명령어가 실제로 할 일은 trigger: 아래에 작성합니다.",
-        example: "command /hello:\n  trigger:\n    send \"안녕하세요\" to player"
+      add(frame.line, "error", "syntax", `\`${frame.header}\` 명령어에 trigger: 섹션이 없습니다.`, {
+        lineText: frame.header,
+        tip: "`command /이름:` 은 명령어를 정의만 하고, 실제로 할 일은 `trigger:` 아래에 씁니다. trigger: 를 빼면 명령어를 처도 아무 일도 일어나지 않습니다.",
+        example: `${frame.header}:\n  trigger:\n    send "안녕하세요" to player`
       });
     }
     if (frame.hasContent === false && TRIGGER_KINDS.includes(frame.kind)) {
-      add(frame.line, "warning", "learn", `${frame.header} 블록에 실행할 내용이 없습니다.`, {
-        tip: "트리거는 이벤트가 발생했을 때 실행할 코드를 담는 블록입니다. 들여쓰기한 줄을 추가하세요.",
+      add(frame.line, "warning", "learn", `\`${frame.header}\` 블록이 비어 있어 실행할 코드가 없습니다.`, {
+        lineText: frame.header,
+        tip: "트리거는 이벤트가 일어났을 때 실행할 코드를 담는 블록입니다. 제목 다음 줄을 두 칸 들여쓰고 실행할 내용을 넣으세요.",
         example: "on join:\n  send \"서버에 오신 것을 환영합니다\" to player"
       });
     }
@@ -223,9 +264,12 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
         if (!frame.childIndent && indent > 0) {
           frame.childIndent = char;
         } else if (frame.childIndent && frame.childIndent !== char && indent > frame.indent) {
-          add(line, "error", "syntax", "블록 안에서 탭과 스페이스 들여쓰기가 섞였습니다.", {
-            tip: "Skript는 들여쓰기로 블록 범위를 정합니다. 한 블록 안에서는 2칸 스페이스(또는 탭) 하나로 통일하세요.",
-            example: "on join:\n  send \"안녕\" to player"
+          add(line, "error", "syntax", `\`${code}\` — ${frame.line}행 블록 안에서 탭과 스페이스 들여쓰기가 섞였습니다.`, {
+            lineText: code,
+            tip: `${frame.line}행 블록의 첫 줄은 ${frame.childIndent === "tab" ? "탭" : "스페이스"}으로 들여썼는데 이 줄은 ${
+              char === "tab" ? "탭" : "스페이스"
+            }입니다. Skript는 들여쓰기 칸 수로 블록 범위를 정하므로, 한 블록 안을 같은 문자로 통일하세요.`,
+            example: "on join:\n  send \"안녕\" to player   # 2칸 스페이스로 통일"
           });
         }
       }
@@ -237,21 +281,40 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
     const parentIsCommand = parent?.kind === "command";
     const matchingText = removeStrings(withoutComment);
 
-    // 1. 블록 제목의 콜론 누락
+    // 1. 블록 제목의 콜론 누락 — 어느 줄의 어떤 구문인지, 무엇이 빠졌는지, 어떻게 고치는지까지 적습니다.
     const missingColonTarget = /^(on|every|command|function|options|if|else if|unless|else|loop(?!-)|while)\b/i.test(code);
-    if (missingColonTarget && !code.includes(":")) {
-      add(line, "error", "syntax", "블록 제목 줄 끝에 ':'가 필요합니다.", {
-        tip: "Skript는 콜론(:)과 들여쓰기로 블록 범위를 정합니다.",
-        example: code.startsWith("command") ? "command /hello:" : "on join:"
+    if (missingColonTarget && !/:\s*$/.test(code)) {
+      const role = headerRoleLabel(code);
+      const fixedFirstLine = `${code}:`;
+      add(line, "error", "syntax", `\`${code}\` — ${role}인데 줄 끝에 콜론(:)이 없습니다.`, {
+        lineText: code,
+        tip: `이 줄은 ${role}입니다. 끝에 \`:\` 을 붙여야 아래 줄이 이 블록에 속합니다. 지금은 콜론이 없어 블록이 열리지 않고, 아래에 들여쓴 줄들도 블록 밖 코드로 읽힙니다.`,
+        example:
+          code.startsWith("command")
+            ? `${fixedFirstLine}\n  trigger:\n    send "안녕하세요" to player`
+            : `${fixedFirstLine}\n  send "안녕" to player`
       });
+      pendingColonIssue = { line, text: code };
+    } else if (code.trim() && indent === 0) {
+      pendingColonIssue = null;
     }
 
     // 2. 위에 블록 제목 없이 들여쓴 줄
     if (frames.length === 0 && indent > 0) {
-      add(line, "error", "syntax", "위에 블록 제목이 없는데 들여쓰여 있습니다.", {
-        tip: "들여쓴 줄은 바로 위 블록 제목(:)에 속합니다. 블록 제목을 먼저 쓰고 그 아래를 들여쓰세요.",
-        example: "on join:\n  send \"안녕\" to player"
-      });
+      if (pendingColonIssue) {
+        // 바로 위 줄의 콜론 누락이 원인이므로 같은 실수를 두 번 알리지 않습니다.
+        add(line, "tip", "syntax", `${pendingColonIssue.line}행 \`${pendingColonIssue.text}\` 의 콜론(:)을 먼저 고치세요.`, {
+          lineText: code,
+          tip: `이 줄이 들여쓰기 오류로 보이는 건 ${pendingColonIssue.line}행에 콜론이 없어 블록이 열리지 않았기 때문입니다. 윗줄 끝에 \`:\` 을 붙이면 이 줄은 그 블록 안 코드가 됩니다.`,
+          example: `${pendingColonIssue.text}:\n  ${code}`
+        });
+      } else {
+        add(line, "error", "syntax", `\`${code}\` — 위에 블록 제목(:)이 없는데 ${indent}칸 들여쓰여 있습니다.`, {
+          lineText: code,
+          tip: "들여쓴 줄은 바로 위 블록 제목(:)에 속합니다. 블록 제목을 먼저 쓰고 그 아래를 2칸 들여쓰세요. 들여쓰기를 지우면 블록 밖 코드가 됩니다.",
+          example: `on join:\n  ${code}`
+        });
+      }
     }
 
     // 3. 매 틱 / 아주 짧은 주기 반복
@@ -344,23 +407,29 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
 
     // 8. 따옴표 / 중괄호 / 괄호 / % 짝
     if (hasUnclosedString(withoutComment)) {
-      add(line, "error", "syntax", "따옴표가 닫히지 않았습니다.", {
-        tip: "문자열은 큰따옴표로 감쌉니다. 색상 코드(&a 등)는 따옴표 안에 둡니다.",
+      add(line, "error", "syntax", "따옴표(\")가 닫히지 않았습니다.", {
+        lineText: code,
+        tip: "문자열은 큰따옴표로 감싸고, 줄 끝까지 닫는 \" 가 있어야 합니다. 색상 코드(&a 등)는 따옴표 안에 둡니다.",
         example: 'send "&a환영합니다" to player'
       });
     }
 
     for (const pair of OPENERS) {
       if (countOccurrences(matchingText, pair.open) !== countOccurrences(matchingText, pair.close)) {
-        add(line, "error", "syntax", `${pair.label}의 짝이 맞지 않습니다.`, {
-          tip: `여는 ${pair.open} 와 닫는 ${pair.close} 개수가 같아야 합니다.`,
+        add(line, "error", "syntax", `${pair.label}의 짝이 맞지 않습니다 (여는 ${pair.open} ${countOccurrences(
+          matchingText,
+          pair.open
+        )}개 / 닫는 ${pair.close} ${countOccurrences(matchingText, pair.close)}개).`, {
+          lineText: code,
+          tip: `여는 ${pair.open} 와 닫는 ${pair.close} 개수가 같아야 합니다. 빠진 쪽을 찾아 짝을 맞추세요.`,
           example: pair.example
         });
       }
     }
     if (countOccurrences(matchingText, "%") % 2 === 1) {
-      add(line, "error", "syntax", "타입 표현식의 % 짝이 맞지 않습니다.", {
-        tip: "%표현식% 형태로 값이나 조건 안에 다른 값을 넣습니다.",
+      add(line, "error", "syntax", "타입 표현식의 % 짝이 맞지 않습니다 (홀수 개).", {
+        lineText: code,
+        tip: "%표현식% 형태로 값을 감쌉니다. 여는 %와 닫는 %가 짝을 이뤄야 합니다.",
         example: "send \"현재 체력: %player's health%\" to player"
       });
     }
@@ -460,8 +529,8 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
   }
 
   if (tabIndentLine !== null && spaceIndentLine !== null) {
-    add(Math.min(tabIndentLine, spaceIndentLine), "warning", "style", "탭과 스페이스 들여쓰기가 섞여 있습니다.", {
-      tip: "Skript는 들여쓰기로 블록을 구분합니다. 한 파일에서는 2칸 스페이스(또는 탭) 하나로 통일하세요.",
+    add(tabIndentLine, "warning", "style", `탭(${tabIndentLine}행)과 스페이스(${spaceIndentLine}행) 들여쓰기가 파일 안에 섞여 있습니다.`, {
+      tip: `${tabIndentLine}행은 탭, ${spaceIndentLine}행은 스페이스로 들여썼습니다. 같은 깊이인데 탭은 4칸으로 계산되어 블록 범위가 어긋날 수 있습니다. 편집기 설정의 들여쓰기(2칸 스페이스)로 전체를 다시 맞추세요.`,
       example: "on join:\n  send \"안녕\" to player   # 2칸 스페이스"
     });
   }

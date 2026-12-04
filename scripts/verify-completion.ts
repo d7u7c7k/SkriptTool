@@ -29,6 +29,7 @@ import {
   comboMatchesEvent,
   createShortcutId,
   defaultShortcutBindings,
+  migrateLegacyShortcuts,
   describeAction,
   detectIndent,
   formatCombo,
@@ -74,6 +75,48 @@ import {
   readLines,
   stripComment
 } from "../src/tutorial/validate";
+import {
+  addonPackages,
+  compareVersions,
+  createDefaultEnvironment,
+  findAddonPackage,
+  getAddonAvailability,
+  getCompatibleSkriptReleases,
+  getRecommendedSkriptVersion,
+  inVersionSpec,
+  latestMinecraftVersion,
+  minecraftVersions,
+  versionRangeLabel
+} from "../src/catalog";
+import { analyzeDiagnostics } from "../src/diagnostics/analyze";
+import { keywordSpecs } from "../src/editor/completion/keywords";
+import { analyzeSkript, buildFlow, describeTarget, rolesLegend } from "../src/inspector/analyzeFlow";
+import { buildMonacoTheme, selectionPalette } from "../src/theme/monacoTheme";
+import { themePresets } from "../src/theme/presets";
+import {
+  buildCommandScript,
+  buildDecorScript,
+  buildEventScript,
+  buildShopScript,
+  defaultEventSpec,
+  slotCount,
+  TOOL_TABS,
+  type ShopRows,
+  type ShopSpec
+} from "../src/tools/builders";
+import { guideForStep } from "../src/tutorial/guide";
+import {
+  MAX_DRAFTS_PER_PROJECT,
+  decideRestore,
+  draftAgeLabel,
+  pendingDrafts,
+  projectDraftKey,
+  readDraftStore,
+  withDraft,
+  withoutDraft,
+  type DraftStore,
+  type FileDraft
+} from "../src/workspace/drafts";
 import { SnippetParser, Text, type Marker } from "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetParser";
 import fs from "node:fs";
 import path from "node:path";
@@ -503,7 +546,7 @@ section("7. 사용자 단축키");
 
   // 7-2 키 이벤트 매칭
   const loopPlayers = defaults.find((binding) => binding.id === "preset-loop-players")!;
-  const inventory = defaults.find((binding) => binding.id === "preset-inventory")!;
+  const inventory = defaults.find((binding) => binding.id === "preset-tools")!;
   check(
     "Ctrl+Shift+L 이벤트가 그 단축키와 맞는다",
     comboMatchesEvent(loopPlayers.combo, { key: "L", ctrlKey: true, shiftKey: true })
@@ -1030,6 +1073,521 @@ section("10. Electron 앱 메뉴·폴더 선택 안전장치");
       styles.includes(selector)
     )
   );
+}
+
+
+// ── 11. Minecraft 26.x · Skript 최신 릴리스 호환 (v2.6 피드백 1) ──────────
+section("11. Minecraft 26.x 표시·호환");
+{
+  check("26.3이 버전 목록 맨 앞에 있다", minecraftVersions[0] === "26.3", minecraftVersions.join(", "));
+  check("26.2 · 26.1도 목록에 있다", minecraftVersions.includes("26.2") && minecraftVersions.includes("26.1"));
+  check(
+    "26.x가 1.21.x보다 앞(최신순)에 온다",
+    minecraftVersions.indexOf("26.3") < minecraftVersions.indexOf("1.21.8") &&
+      minecraftVersions.indexOf("26.1") < minecraftVersions.indexOf("1.21.8")
+  );
+  check("비교 함수가 26 > 1 로 동작한다", compareVersions("26.3", "1.21.8") > 0 && compareVersions("26.1", "1.21.10") > 0);
+  check("최신 버전 상수가 26.3이다", latestMinecraftVersion === "26.3", latestMinecraftVersion);
+
+  const for263 = getCompatibleSkriptReleases("26.3");
+  check("26.3에서 고를 수 있는 Skript 릴리스가 있다", for263.length > 0, String(for263.length));
+  check("26.3의 Skript 목록에 2.17.2가 있다", for263.some((release) => release.version === "2.17.2"));
+  check("26.3의 권장 Skript는 2.17.2다", getRecommendedSkriptVersion("26.3") === "2.17.2", getRecommendedSkriptVersion("26.3"));
+  check(
+    "26.2 · 26.1도 각각 호환 Skript가 있다",
+    getCompatibleSkriptReleases("26.2").length > 0 && getCompatibleSkriptReleases("26.1").length > 0
+  );
+  check(
+    "1.21.4 같은 예전 버전 호환도 그대로다",
+    getCompatibleSkriptReleases("1.21.4").some((release) => release.version === "2.10.0")
+  );
+
+  const env263 = createDefaultEnvironment("26.3");
+  check("26.3 환경을 만들면 Skript가 2.17.2로 맞춰진다", env263.skriptVersion === "2.17.2", env263.skriptVersion);
+
+  const skbee = findAddonPackage("skbee");
+  const tuske = findAddonPackage("tuske");
+  check(
+    "26.3에서 SkBee가 호환으로 나온다 (범위 판정)",
+    skbee ? getAddonAvailability(skbee, "26.3", "2.17.2").compatible : false,
+    skbee ? getAddonAvailability(skbee, "26.3", "2.17.2").reasons.join(" / ") : "없음"
+  );
+  check("26.3에서 TuSKe는 여전히 비호환이다", tuske ? !getAddonAvailability(tuske, "26.3", "2.17.2").compatible : false);
+  check(
+    "26.3에서 예전 addon 목록이 통째로 비지 않는다",
+    addonPackages.filter((addon) => getAddonAvailability(addon, "26.3", "2.17.2").compatible).length >= 3,
+    String(addonPackages.filter((addon) => getAddonAvailability(addon, "26.3", "2.17.2").compatible).length)
+  );
+
+  check("범위 판정: min 포함", inVersionSpec("1.19.4", { min: "1.19.4", max: "26.2" }));
+  check("범위 판정: max 미포함", !inVersionSpec("26.2", { min: "1.19.4", max: "26.2" }));
+  check("범위 판정: min 미만은 거절", !inVersionSpec("1.21.4", { min: "1.21.5" }));
+  check("범위 문구에 '미만'이 들어간다", versionRangeLabel({ min: "1.19.4", max: "26.2" }).includes("미만"), versionRangeLabel({ min: "1.19.4", max: "26.2" }));
+  check("비호환 이유에 지원 범위가 보인다", (() => {
+    const gui = findAddonPackage("skript-gui");
+    if (!gui) return false;
+    const availability = getAddonAvailability(gui, "1.19.4", "2.10.2");
+    return !availability.compatible && availability.reasons.join(" ").includes("미만");
+  })());
+}
+
+// ── 12. 기본 키워드 자동완성 (v2.6 피드백 2) ─────────────────────────────
+section("12. 기본 키워드 자동완성");
+{
+  const keywordLabels = keywordSpecs.map((spec) => spec.label);
+  check("키워드 카탈로그가 30개 이상이다", keywordSpecs.length >= 30, String(keywordSpecs.length));
+  check(
+    "키워드마다 설명(doc)이 있다",
+    keywordSpecs.every((spec) => spec.doc.trim().length >= 20 && spec.detail.trim().length > 0),
+    keywordSpecs.filter((spec) => spec.doc.trim().length < 20).map((spec) => spec.label).join(", ")
+  );
+  check("키워드 라벨이 겹치지 않는다", new Set(keywordLabels).size === keywordLabels.length);
+
+  const at = (prefix: string, indent: number) => {
+    const linePrefix = " ".repeat(indent) + prefix;
+    return labels(
+      buildCompletionCandidates(
+        input({
+          line: 16,
+          column: linePrefix.length + 1,
+          linePrefix,
+          word: prefix,
+          wordStartColumn: indent + 1
+        })
+      )
+    );
+  };
+
+  const probes: Array<[string, number]> = [
+    ["on", 0],
+    ["command", 0],
+    ["function", 0],
+    ["options", 0],
+    ["every", 0],
+    ["send", 2],
+    ["player", 2],
+    ["loop", 2],
+    ["set", 2],
+    ["if", 2],
+    ["else", 2],
+    ["trig", 2],
+    ["wait", 2],
+    ["broadcast", 2],
+    ["give", 2],
+    ["cancel", 2],
+    ["stop", 2],
+    ["return", 2],
+    ["attacker", 2],
+    ["victim", 2],
+    ["event-player", 2],
+    ["loop-player", 2]
+  ];
+  const missing = probes.filter(([prefix, indent]) => {
+    const found = at(prefix, indent);
+    return !found.some((label) => label.toLowerCase().includes(prefix.toLowerCase()));
+  });
+  check(
+    `기본 키워드 ${probes.length}개가 앞부분만 쳐도 목록에 뜬다`,
+    missing.length === 0,
+    missing.map(([prefix, indent]) => `${prefix}@${indent}`).join(", ")
+  );
+
+  const rootOn = at("on", 0);
+  check("`on`을 치면 이벤트 후보가 나온다", rootOn.includes("on join:") && rootOn.includes("on respawn:"), rootOn.slice(0, 6).join(", "));
+  const bodyPlayer = at("player", 2);
+  check(
+    "블록 안에서 `player`를 치면 표현식 후보가 나온다",
+    bodyPlayer.includes("player") && bodyPlayer.includes("player's name"),
+    bodyPlayer.join(", ")
+  );
+  check(
+    "블록 안에서도 `loop-player` 같은 이벤트 값이 나온다",
+    at("loop-player", 4).includes("loop-player")
+  );
+
+  const docs = buildCompletionCandidates(
+    input({ line: 16, column: 6, linePrefix: "  se", word: "se", wordStartColumn: 3 })
+  );
+  const send = docs.find((candidate) => candidate.label === "send ... to ...");
+  check("send 후보에 설명과 삽입 코드가 있다", Boolean(send && send.documentation.length > 20 && send.insertText.includes("send")));
+  check(
+    "표현식 후보는 단어만 바꾼다 (줄 전체 교체 아님)",
+    (() => {
+      const list = buildCompletionCandidates(
+        input({ line: 16, column: 14, linePrefix: '  send "x" to player', word: "player", wordStartColumn: 15 })
+      );
+      const expression = list.find((candidate) => candidate.label === "player's name");
+      return Boolean(expression && expression.kind === "expression" && expression.replaceFromColumn === 15);
+    })()
+  );
+}
+
+// ── 13. 진단 메시지 정확성 (v2.6 피드백 6) ───────────────────────────────
+section("13. 진단 메시지 정확성");
+{
+  const envFor = { environment: env("26.3", "2.17.2", []) };
+
+  const noColon = analyzeDiagnostics('on join\n  send "hi" to player', envFor);
+  const headerIssue = noColon.find((item) => item.line === 1 && item.severity === "error");
+  check("콜론 누락을 1행으로 정확히 짚는다", Boolean(headerIssue));
+  check(
+    "메시지에 문제 구문과 빠진 것이 함께 나온다",
+    Boolean(headerIssue?.message.includes("on join") && headerIssue?.message.includes("콜론")),
+    headerIssue?.message
+  );
+  check("문제가 된 실제 줄을 함께 보여 준다", headerIssue?.lineText === "on join", headerIssue?.lineText);
+  check(
+    "고치는 방법과 예시가 붙는다",
+    Boolean(headerIssue?.tip?.includes("`:`") && headerIssue?.example?.includes("on join:"))
+  );
+  check(
+    "같은 원인으로 아래 줄에 중복 오류를 만들지 않는다 (팁으로 안내)",
+    noColon.filter((item) => item.line === 2 && item.severity === "error").length === 0,
+    JSON.stringify(noColon.map((item) => `${item.line}:${item.severity}:${item.message}`))
+  );
+  check("아래 줄 안내가 윗줄을 가리킨다", Boolean(noColon.find((item) => item.line === 2 && item.message.includes("1행"))));
+
+  const ifColon = analyzeDiagnostics('on join:\n  if player is op\n    send "hi" to player', envFor);
+  const ifIssue = ifColon.find((item) => item.line === 2);
+  check("조건문 콜론 누락도 그 줄의 실제 코드로 알려 준다", ifIssue?.lineText === "if player is op", ifIssue?.lineText);
+  check("조건 블록이라고 이름 붙여 준다", Boolean(ifIssue?.message.includes("조건")));
+
+  const noTrigger = analyzeDiagnostics('command /test:\n  send "hi" to player', envFor);
+  const commandIssue = noTrigger.find((item) => item.message.includes("trigger:"));
+  check("trigger: 누락을 command 줄에서 알려 준다", Boolean(commandIssue && commandIssue.line === 1));
+  check("trigger: 예시에 실제 명령어 이름이 들어간다", Boolean(commandIssue?.example?.includes("/test")));
+
+  const badIndent = analyzeDiagnostics('  send "hi" to player', envFor);
+  const indentIssue = badIndent.find((item) => item.message.includes("들여쓰"));
+  check("위에 블록이 없는데 들여쓴 줄을 짚는다", Boolean(indentIssue && indentIssue.line === 1));
+  check("들여쓰기 칸 수를 메시지에 적는다", Boolean(indentIssue?.message.includes("2칸")), indentIssue?.message);
+
+  const badQuote = analyzeDiagnostics('on join:\n  send "hi to player', envFor);
+  check("닫히지 않은 따옴표를 그 줄에서 알려 준다", Boolean(badQuote.find((item) => item.line === 2 && item.message.includes("따옴표"))));
+
+  const allErrors = [...noColon, ...ifColon, ...noTrigger, ...badIndent, ...badQuote].filter((item) => item.severity === "error");
+  check("모든 오류에 '고치는 법'과 예시가 있다", allErrors.every((item) => item.tip && item.example), String(allErrors.length));
+  check("모든 오류에 문제가 된 줄 텍스트가 있다", allErrors.every((item) => typeof item.lineText === "string" && item.lineText.length > 0));
+}
+
+// ── 14. 코드 흐름 역할 이름 (v2.6 피드백 5) ──────────────────────────────
+section("14. 코드 흐름 역할 이름");
+{
+  const ROLE_MAIN = `on join:
+  send "안녕" to player
+  broadcast "hi"
+
+command /상점:
+  trigger:
+    give 1 diamond to player
+    open chest inventory with 3 rows named "상점" to player
+
+on damage:
+  send "아야" to victim
+
+on respawn:
+  send "돌아왔다" to player
+
+on quit:
+  loop all players:
+    send "퇴장" to loop-player
+    send "퇴장2" to player`;
+  const analysis = analyzeSkript(ROLE_MAIN);
+  const triggerOf = (name: string) => analysis.triggers.find((trigger) => trigger.header.includes(name))!;
+  const flowOf = (name: string) => buildFlow(ROLE_MAIN, triggerOf(name));
+
+  const joinFlow = flowOf("join");
+  check("on join → 메시지 대상이 '입장한 플레이어'로 바뀐다", joinFlow.some((step) => step.detail.includes("입장한 플레이어")), joinFlow.map((step) => step.detail).join(" / "));
+  check("원래 코드(player)도 함께 보여 준다", joinFlow.some((step) => step.detail.includes("(player)")));
+
+  const commandFlow = flowOf("상점");
+  check("command → '명령어를 실행한 플레이어'로 바뀐다", commandFlow.some((step) => step.detail.includes("명령어를 실행한 플레이어")));
+  check("command 흐름 상단 설명에 실행자 안내가 있다", commandFlow[0].detail.includes("sender"), commandFlow[0].detail);
+
+  const damageFlow = flowOf("damage");
+  check("on damage → victim을 '피해자'로 표시한다", damageFlow.some((step) => step.detail.includes("피해자")), damageFlow.map((step) => step.detail).join(" / "));
+
+  const quitFlow = flowOf("quit");
+  check("loop all players 안에서는 '반복 중인 각 플레이어'로 표시한다", quitFlow.some((step) => step.detail.includes("반복 중인 각 플레이어")));
+  check(
+    "반복 밖 `player`는 여전히 이벤트 역할(퇴장한 플레이어)이다",
+    quitFlow.some((step) => step.detail.includes("퇴장한 플레이어(player)"))
+  );
+
+  check(
+    "rolesLegend가 player→입장한 플레이어를 알려 준다",
+    rolesLegend(triggerOf("join")).some((item) => item.raw === "player" && item.label === "입장한 플레이어")
+  );
+  check("데미지 흐름 범례에 victim/attacker가 있다", (() => {
+    const legend = rolesLegend(triggerOf("damage"));
+    return legend.some((item) => item.raw === "victim") && legend.some((item) => item.raw === "attacker");
+  })());
+  check(
+    "소유격 표현도 역할 이름으로 바꾼다",
+    describeTarget("player's name", { player: "입장한 플레이어" }) === "입장한 플레이어의 이름",
+    describeTarget("player's name", { player: "입장한 플레이어" })
+  );
+  check(
+    "역할을 모르는 대상은 원래 코드를 그대로 보여 준다",
+    describeTarget("some entity", { player: "입장한 플레이어" }) === "`some entity`"
+  );
+  check("respawn 이벤트도 역할이 있다", rolesLegend(triggerOf("respawn")).some((item) => item.label === "부활한 플레이어"));
+}
+
+// ── 15. 도구 팔레트 빌더 (v2.6 피드백 4) ────────────────────────────────
+section("15. 도구 팔레트 빌더");
+{
+  const spec: ShopSpec = {
+    command: "상점",
+    title: "&6서버 상점",
+    rows: 3,
+    currency: "코인",
+    slots: [
+      { slot: 0, material: "diamond", name: "다이아몬드", price: 100, amount: 1, action: "buy", text: "" },
+      { slot: 4, material: "bread", name: "빵", price: 0, amount: 3, action: "message", text: "&a맛있어요" },
+      { slot: 8, material: "barrier", name: "닫기", price: 0, amount: 1, action: "command", text: "spawn" }
+    ]
+  };
+  const shop = buildShopScript(spec);
+  check("상점 코드에 명령어 블록이 있다", shop.includes("command /상점:"));
+  check("3줄 상자 인벤토리를 만든다", shop.includes("a new chest inventory with 3 rows named \"&6서버 상점\""));
+  check("슬롯에 아이템을 넣는다", shop.includes("set slot 0 of {_shop} to {_item}"));
+  check("아이템 이름과 가격 lore를 넣는다", shop.includes('named "&f다이아몬드"') && shop.includes("set lore of {_item} to \"&7가격: 100\""));
+  check("인벤토리를 연다", shop.includes("open {_shop} to player"));
+  check("클릭 이벤트를 만들고 기본 동작을 막는다", shop.includes("on inventory click:") && shop.includes("cancel event"));
+  check("GUI를 제목으로 구분한다", shop.includes('if name of event-inventory is "&6서버 상점":'));
+  check("슬롯 번호로 분기한다", shop.includes("if index of event-slot is 0:") && shop.includes("if index of event-slot is 4:"));
+  check("구매는 화폐 변수로 검사하고 차감한다", shop.includes("{코인::%player's uuid%} is greater than or equal to 100") && shop.includes("remove 100 from {코인::%player's uuid%}"));
+  check("구매하면 아이템을 준다", shop.includes("give 1 diamond to player"));
+  check("메시지 동작은 send로 나온다", shop.includes('send "&a맛있어요" to player'));
+  check("명령어 동작은 player가 실행한다", shop.includes('make player execute command "/spawn"'));
+  check("동작마다 stop으로 아래 분기를 막는다", (shop.match(/      stop/g) ?? []).length === 3, String((shop.match(/      stop/g) ?? []).length));
+  check("모든 줄의 따옴표가 짝을 이룬다", shop.split("\n").every((line) => (line.match(/"/g) ?? []).length % 2 === 0));
+  check("들여쓰기가 2칸 단위다", shop.split("\n").filter((line) => line.trim()).every((line) => (line.length - line.trimStart().length) % 2 === 0));
+
+  const clamped = buildShopScript({ ...spec, rows: 9 as unknown as ShopRows });
+  check("줄 수는 1~6으로 제한된다", clamped.includes("with 6 rows"));
+
+  const quoted = buildShopScript({ ...spec, title: '그의 "상점"', slots: [] });
+  check("제목의 따옴표가 코드를 깨지 않는다", quoted.split("\n").every((line) => (line.match(/"/g) ?? []).length % 2 === 0));
+
+  const command = buildCommandScript({ name: "/상점", description: "상점 열기", permission: "shop.use", message: "&a열었습니다" });
+  check("명령어 빌더는 /를 한 번만 붙인다", command.includes("command /상점:") && !command.includes("//"));
+  check("권한과 권한 안내를 넣는다", command.includes("permission: shop.use") && command.includes("permission message:"));
+  check("trigger 아래에 메시지를 넣는다", command.includes("  trigger:\n    send \"&a열었습니다\" to player"));
+
+  const eventScript = buildEventScript(defaultEventSpec());
+  check("이벤트 빌더는 이벤트 이름을 콜론으로 끝낸다", eventScript.startsWith("on join:"));
+  check("이벤트 빌더의 방송 동작", buildEventScript({ event: "on quit:", action: "broadcast", text: "bye" }).includes('broadcast "bye"'));
+
+  check("타이틀 꾸미기 코드", buildDecorScript({ kind: "title", text: "&e환영", seconds: 3 }).includes("send title"));
+  check("액션바 꾸미기 코드", buildDecorScript({ kind: "actionbar", text: "&e안내", seconds: 3 }).includes("send action bar"));
+  check("보스바는 SkBee 필요를 주석으로 알린다", buildDecorScript({ kind: "bossbar", text: "x", seconds: 2 }).includes("SkBee"));
+  check("사운드 꾸미기 코드", buildDecorScript({ kind: "sound", text: "", seconds: 1 }).includes("play sound"));
+
+  check("도구 탭 4개가 정의돼 있다", TOOL_TABS.length === 4 && TOOL_TABS.every((tab) => tab.label.trim() && tab.detail.trim()));
+  check("슬롯 수는 줄×9다", slotCount(3) === 27 && slotCount(6) === 54);
+}
+
+// ── 16. 자동저장 드래프트 (v2.6 피드백 7) ───────────────────────────────
+section("16. 임시 자동저장·복구");
+{
+  const electronProject = { kind: "electron" as const, root: { name: "shop", path: "/home/u/shop" } };
+  const memoryProject = { kind: "memory" as const, root: { name: "메모", path: "메모" } };
+  check("프로젝트 키가 경로 기준이다", projectDraftKey(electronProject) === "electron:/home/u/shop");
+  check("메모리 프로젝트는 이름으로 구분한다", projectDraftKey(memoryProject) === "memory:메모");
+
+  const draft: FileDraft = { content: "on join:\n  send \"a\" to player", savedContent: "on join:", updatedAt: "2026-12-04T10:00:00.000Z" };
+  const store = withDraft({}, "p1", "main.sk", draft);
+  check("드래프트를 넣으면 프로젝트에 보인다", store.p1?.["main.sk"]?.content === draft.content);
+  check("원본 저장소를 바꾸지 않는다", Object.keys({}).length === 0);
+  check("pendingDrafts가 저장본과 다른 것만 준다", pendingDrafts(store, "p1").length === 1);
+  check(
+    "저장본과 같은 드래프트는 후보가 아니다",
+    pendingDrafts(withDraft({}, "p1", "a.sk", { ...draft, content: draft.savedContent }), "p1").length === 0
+  );
+
+  check("없는 드래프트는 복구 후보가 아니다", decideRestore(undefined, "x").kind === "none");
+  check("디스크가 그대로면 복구를 제안한다", decideRestore(draft, draft.savedContent).kind === "offer");
+  check("디스크가 바뀌었으면 드래프트를 버린다", decideRestore(draft, "다른 내용").kind === "stale");
+
+  const removed = withoutDraft(store, "p1", "main.sk");
+  check("마지막 드래프트를 지우면 프로젝트 키도 사라진다", !("p1" in removed));
+
+  const parsed = readDraftStore(JSON.stringify({ p1: { "main.sk": draft, broken: { content: 1 } }, bad: 3 }));
+  check("저장값을 읽어 드래프트만 살린다", parsed.p1?.["main.sk"]?.content === draft.content && !("broken" in (parsed.p1 ?? {})));
+  check("깨진 JSON은 빈 저장소다", Object.keys(readDraftStore("{oops")).length === 0);
+
+  const many = Array.from({ length: MAX_DRAFTS_PER_PROJECT + 5 }, (_, index) => `f${index}.sk`).reduce(
+    (acc, path, index) => withDraft(acc, "p2", path, { ...draft, updatedAt: new Date(2026, 0, 1, 0, index).toISOString() }),
+    {} as DraftStore
+  );
+  check("프로젝트당 드래프트 수를 제한한다", Object.keys(many.p2 ?? {}).length === MAX_DRAFTS_PER_PROJECT);
+
+  check("'방금 전' 표기", draftAgeLabel(new Date().toISOString()) === "방금 전");
+  check("'분 전' 표기", draftAgeLabel(new Date(Date.now() - 5 * 60_000).toISOString()) === "5분 전");
+}
+
+// ── 17. 선택 영역 색 (v2.6 피드백 8) ────────────────────────────────────
+section("17. 선택 영역 색");
+{
+  const alphaOf = (value: string) => Number.parseFloat(value.split(",").pop()?.replace(")", "").trim() ?? "0");
+  const midnight = themePresets.find((preset) => preset.id === "midnight-dark")!;
+  const beach = themePresets.find((preset) => preset.id === "beach-coast")!;
+  const night = themePresets.find((preset) => preset.id === "night-sea")!;
+
+  const palette = selectionPalette(midnight);
+  check("선택 배경이 rgba 반투명이다", palette.background.startsWith("rgba("), palette.background);
+  check("선택 강조가 0.14~0.20 수준이다", alphaOf(palette.background) >= 0.14 && alphaOf(palette.background) <= 0.2, palette.background);
+  check("비활성 선택은 더 옅다", alphaOf(palette.inactive) < alphaOf(palette.background));
+  check("테마가 다르면 선택 색도 다르다", selectionPalette(beach).background !== selectionPalette(night).background);
+
+  const colors = buildMonacoTheme(midnight).colors!;
+  const required = [
+    "editor.selectionBackground",
+    "editor.inactiveSelectionBackground",
+    "editor.selectionHighlightBackground",
+    "editor.wordHighlightBackground",
+    "editor.wordHighlightStrongBackground",
+    "editor.findMatchHighlightBackground",
+    "editor.findMatchBackground",
+    "editor.linkedEditingBackground"
+  ];
+  const missing = required.filter((key) => !(key in colors));
+  check("선택·강조 색이 모두 테마에서 지정된다", missing.length === 0, missing.join(", "));
+  const reds = required.filter((key) => /^(#ff0000|#f00|rgba\(255, 0, 0)/i.test(String(colors[key as keyof typeof colors])));
+  check("빨간 선택 색이 남아 있지 않다", reds.length === 0, reds.join(", "));
+  check("선택 강조 테두리를 두껍게 덧대지 않는다", colors["editor.selectionHighlightBorder"] === "#00000000");
+
+  const lightColors = buildMonacoTheme(beach).colors!;
+  check("라이트 테마에서도 선택 색이 테마에서 나온다", lightColors["editor.selectionBackground"].startsWith("rgba("));
+
+  const styles = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+  check("CSS 전역 ::selection도 테마 색을 쓴다", styles.includes("::selection") && styles.includes("var(--selection)"));
+}
+
+// ── 18. 테마 미리보기·새 프리셋 (v2.6 피드백 9) ─────────────────────────
+section("18. 테마 미리보기·새 프리셋");
+{
+  const ids = themePresets.map((preset) => preset.id);
+  check("프리셋 id가 겹치지 않는다", new Set(ids).size === ids.length);
+  check("해변 테마가 있다", ids.includes("beach-coast"));
+  check("밤바다 테마가 있다", ids.includes("night-sea"));
+  check("산속 테마가 있다", ids.includes("mountain-forest"));
+  check("추가 테마가 2개 이상 더 있다", themePresets.length >= 9, String(themePresets.length));
+  check(
+    "새 테마 색이 모두 올바른 hex다",
+    themePresets.every((preset) => Object.values(preset.colors).every((color) => /^#[0-9a-fA-F]{6}$/.test(color)))
+  );
+  check("테마마다 이름과 설명이 있다", themePresets.every((preset) => preset.name.trim() && preset.description.trim()));
+
+  const settingsSource = fs.readFileSync(path.resolve(process.cwd(), "src/settings/SettingsPanel.tsx"), "utf8");
+  check("테마 카드를 누르면 바로 적용하지 않는다", settingsSource.includes("setPreviewId(preset.id)"));
+  check("미리보기 카드를 쓴다", settingsSource.includes("ThemePreview"));
+  const previewSourceForButton = fs.readFileSync(path.resolve(process.cwd(), "src/theme/ThemePreview.tsx"), "utf8");
+  check("'이 테마 적용' 버튼이 있다", previewSourceForButton.includes("이 테마 적용"));
+  check("취소는 기존 테마를 유지한다", settingsSource.includes("onCancel={() => setPreviewId(null)}"));
+  const previewSource = fs.readFileSync(path.resolve(process.cwd(), "src/theme/ThemePreview.tsx"), "utf8");
+  check("미리보기는 실제 Skript 코드를 그린다", previewSource.includes("on join:") && previewSource.includes("theme.editor.fontFamily"));
+  check("미리보기에 선택 색 견본이 있다", previewSource.includes("selectionPalette") && previewSource.includes("선택"));
+}
+
+// ── 19. 튜토리얼 시각 안내 (v2.6 피드백 3) ──────────────────────────────
+section("19. 튜토리얼 시각 안내");
+{
+  const failing = guideForStep({
+    stepId: "1-1",
+    goal: "on join 이벤트를 쓴다",
+    passed: false,
+    done: false,
+    failingDetail: "`on join:`을 들여쓰기 없이 한 줄로 쓰세요.",
+    failingLabel: "on join 이벤트를 맨 앞에서 열었다"
+  });
+  check("통과 전에는 에디터를 가리킨다", failing.anchor === "editor");
+  check("지금 실패한 검사의 안내를 그대로 보여 준다", failing.message.includes("들여쓰기 없이"), failing.message);
+  check("스텝별 입력 예시를 준다", failing.hint === "on join:", String(failing.hint));
+
+  const passedNotDone = guideForStep({ stepId: "1-1", goal: "", passed: true, done: false });
+  check("통과하면 다음 스텝 버튼을 가리킨다", passedNotDone.anchor === "next" && passedNotDone.message.includes("다음 스텝"));
+
+  const done = guideForStep({ stepId: "1-1", goal: "", passed: true, done: true });
+  check("이미 끝낸 스텝은 그렇다고 알려 준다", done.title.includes("이미 통과"), done.title);
+
+  const missingOpeners = tutorialSteps.filter((step) => {
+    const guide = guideForStep({ stepId: step.id, goal: step.goal, passed: false, done: false, failingDetail: undefined });
+    return guide.title === "에디터에 코드를 입력하세요";
+  });
+  check("모든 튜토리얼 스텝에 입력 안내 문구가 있다", missingOpeners.length === 0, missingOpeners.map((step) => step.id).join(", "));
+
+  const guideSource = fs.readFileSync(path.resolve(process.cwd(), "src/tutorial/guide.ts"), "utf8");
+  check("안내 켜기/끄기 저장 키가 있다", guideSource.includes("TUTORIAL_GUIDE_STORAGE_KEY"));
+  const viewSource = fs.readFileSync(path.resolve(process.cwd(), "src/tutorial/TutorialView.tsx"), "utf8");
+  check("스포트라이트 오버레이를 그린다", viewSource.includes("tutorial-spotlight") && viewSource.includes("tutorial-guide-badge"));
+  check("가리킬 요소를 실제로 측정한다", viewSource.includes("getBoundingClientRect") && viewSource.includes("ResizeObserver"));
+  check("시각 안내를 끄고 켤 수 있다", viewSource.includes("setVisualGuide"));
+  check("다음 스텝 버튼도 가리킬 수 있다", viewSource.includes("nextSlotRef") && viewSource.includes('guide.anchor === "next"'));
+  check("스포트라이트 스타일이 있다", fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8").includes(".tutorial-spotlight"));
+}
+
+// ── 20. Ctrl+I 도구 호출 · 단축키 마이그레이션 (v2.6 피드백 4) ───────────
+section("20. Ctrl+I = 도구 팔레트");
+{
+  const ctrlI = defaultShortcutBindings.find(
+    (binding) => binding.combo.ctrl && !binding.combo.alt && !binding.combo.shift && binding.combo.key === "i"
+  );
+  check("Ctrl+I 기본 단축키가 있다", Boolean(ctrlI));
+  check("Ctrl+I는 도구를 여는 액션이다", ctrlI?.action.type === "tool", ctrlI?.action.type);
+  check(
+    "그 도구는 도구 팔레트(open-tools)다",
+    ctrlI?.action.type === "tool" && ctrlI.action.tool === "open-tools",
+    JSON.stringify(ctrlI?.action)
+  );
+  check("기본 단축키에서 player's inventory 삽입이 사라졌다", !defaultShortcutBindings.some((binding) => binding.action.type === "insert" && binding.action.code === "player's inventory"));
+  check("open-tools 도구 설명이 있다", SHORTCUT_TOOL_LABELS["open-tools"].includes("도구"));
+
+  const legacy = migrateLegacyShortcuts([
+    {
+      id: "preset-inventory",
+      label: "player's inventory",
+      combo: { ctrl: true, alt: false, shift: false, key: "i" },
+      action: { type: "insert", code: "player's inventory" },
+      enabled: true,
+      presetId: "preset-inventory"
+    },
+    {
+      id: "user-mine",
+      label: "내 삽입",
+      combo: { ctrl: true, alt: false, shift: false, key: "j" },
+      action: { type: "insert", code: "player's inventory" },
+      enabled: true,
+      presetId: null
+    }
+  ]);
+  check(
+    "예전 기본값은 도구 팔레트로 옮긴다",
+    legacy[0].action.type === "tool" && legacy[0].action.tool === "open-tools" && legacy[0].presetId === "preset-tools"
+  );
+  check("사용자가 만든 삽입 단축키는 그대로 둔다", legacy[1].action.type === "insert");
+
+  const restored = sanitizeShortcutBindings([
+    {
+      id: "preset-inventory",
+      label: "player's inventory",
+      combo: { ctrl: true, alt: false, shift: false, key: "i" },
+      action: { type: "insert", code: "player's inventory" },
+      enabled: true,
+      presetId: "preset-inventory"
+    }
+  ]);
+  check("저장값을 읽을 때도 마이그레이션이 적용된다", restored?.[0].action.type === "tool");
+
+  const appSource = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+  check("App이 open-tools를 처리한다", appSource.includes('case "open-tools":'));
+  check("App이 도구 팔레트를 그린다", appSource.includes("<ToolPalette"));
+  const paletteSource = fs.readFileSync(path.resolve(process.cwd(), "src/tools/ToolPalette.tsx"), "utf8");
+  check("팔레트에 슬롯 격자가 있다", paletteSource.includes("tool-slot-grid"));
+  check("팔레트에 실시간 미리보기가 있다", paletteSource.includes("tool-preview-code"));
+  check("팔레트가 에디터 삽입을 부른다", paletteSource.includes("onInsert("));
 }
 
 console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);

@@ -48,7 +48,7 @@ export function contrastText(hex: string): string {
   return luminance > 0.55 ? "#0b1017" : "#ffffff";
 }
 
-function mix(hex: string, target: string, ratio: number): string {
+export function mix(hex: string, target: string, ratio: number): string {
   const a = normalizeHex(hex);
   const b = normalizeHex(target);
   const channels = [1, 3, 5].map((start) => {
@@ -96,9 +96,40 @@ export function sanitizeTheme(theme: ThemeDefinition): ThemeDefinition {
   };
 }
 
+/**
+ * 선택 영역 색 세트.
+ *
+ * 예전에는 `editor.selectionBackground` 하나만 지정해서, Monaco 기본값으로 남은
+ * 선택·단어 강조·linked editing 색(기본값이 빨강 `#ff00004d`)이 그대로 드러났습니다.
+ * 지금은 선택과 관련된 모든 색을 테마의 accent·text·editorBackground를 은은하게 섞어
+ * 테마를 바꾸면 함께 바뀌게 합니다. (강조는 0.14~0.20 수준으로 낮춰 눈이 편하게)
+ */
+export function selectionPalette(theme: ThemeDefinition) {
+  const isLight = theme.appearance === "light";
+  const { accent, text, editorBackground } = theme.colors;
+  const softBase = mix(accent, editorBackground, isLight ? 0.38 : 0.3);
+  return {
+    /** 드래그로 선택한 영역 */
+    background: hexToRgba(softBase, isLight ? 0.2 : 0.18),
+    /** 에디터 포커스가 다른 곳에 있을 때의 선택 */
+    inactive: hexToRgba(softBase, 0.1),
+    /** 같은 단어의 나머지 위치 */
+    highlight: hexToRgba(mix(accent, text, 0.25), 0.14),
+    /** 읽기 참조 강조 */
+    word: hexToRgba(mix(text, editorBackground, 0.45), 0.16),
+    /** 쓰기 참조 강조 */
+    wordStrong: hexToRgba(mix(accent, editorBackground, 0.4), 0.2),
+    /** 찾기 결과 */
+    find: hexToRgba(mix(accent, text, 0.45), 0.24),
+    /** 선택 영역 테두리 (강한 선 대신 은은한 accent) */
+    border: hexToRgba(accent, 0.3)
+  };
+}
+
 export function buildMonacoTheme(theme: ThemeDefinition): editor.IStandaloneThemeData {
   const isLight = theme.appearance === "light";
   const { colors } = theme;
+  const selection = selectionPalette(theme);
   const lineHighlight = mix(colors.editorBackground, colors.text, isLight ? 0.04 : 0.06);
   const guide = mix(colors.editorBackground, colors.border, 0.85);
   const stringColor = isLight ? "#0f766e" : "#9ad8a8";
@@ -137,8 +168,26 @@ export function buildMonacoTheme(theme: ThemeDefinition): editor.IStandaloneThem
       "editorLineNumber.foreground": mix(colors.muted, colors.editorBackground, 0.35),
       "editorLineNumber.activeForeground": colors.text,
       "editorCursor.foreground": colors.accent,
-      "editor.selectionBackground": hexToRgba(colors.accent, isLight ? 0.22 : 0.26),
-      "editor.inactiveSelectionBackground": hexToRgba(colors.accent, 0.12),
+      "editor.selectionBackground": selection.background,
+      "editor.inactiveSelectionBackground": selection.inactive,
+      "editor.selectionHighlightBackground": selection.highlight,
+      "editor.selectionHighlightBorder": "#00000000",
+      "editor.inactiveSelectionHighlightBackground": selection.inactive,
+      "editor.inactiveSelectionHighlightBorder": "#00000000",
+      "editor.selectionForeground": "#00000000",
+      "editor.inactiveSelectionForeground": "#00000000",
+      "editor.wordHighlightBackground": selection.word,
+      "editor.wordHighlightBorder": "#00000000",
+      "editor.wordHighlightStrongBackground": selection.wordStrong,
+      "editor.wordHighlightStrongBorder": "#00000000",
+      "editor.findMatchBackground": selection.find,
+      "editor.findMatchHighlightBackground": hexToRgba(mix(colors.accent, colors.text, 0.5), 0.16),
+      "editor.findMatchHighlightBorder": "#00000000",
+      "editor.findRangeHighlightBackground": selection.highlight,
+      "editor.rangeHighlightBackground": selection.highlight,
+      "editor.rangeHighlightBorder": "#00000000",
+      // Monaco 기본값이 빨강(#ff00004d)이라 선택 시 눈에 거슬렸습니다.
+      "editor.linkedEditingBackground": hexToRgba(colors.accent, 0.12),
       "editor.lineHighlightBackground": lineHighlight,
       "editor.lineHighlightBorder": "#00000000",
       "editorIndentGuide.background1": guide,

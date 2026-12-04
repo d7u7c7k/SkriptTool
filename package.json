@@ -1,6 +1,6 @@
 {
   "name": "skript-tool",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "author": "RaahooWorld",
   "description": "A minimal, hand-coding-first Skript editor for Minecraft with a learning flow inspector.",

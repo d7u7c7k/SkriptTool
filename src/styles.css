@@ -12,6 +12,8 @@
   --hover: rgba(230, 237, 243, 0.06);
   --hover-strong: rgba(230, 237, 243, 0.1);
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+  /* 드래그 선택 색 — 테마 강조색에서 계산해 ThemeProvider가 덮어씁니다. */
+  --selection: rgba(110, 168, 254, 0.18);
   --error: #f87171;
   --warning: #fbbf24;
   --tip: #7dd3fc;
@@ -73,6 +75,20 @@ kbd {
 :focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 1px;
+}
+
+/*
+ * 드래그로 글자를 선택했을 때의 색.
+ * 브라우저/운영체제 기본 선택 색이 테마와 상관없이 튀지 않도록,
+ * 테마 강조색을 은은하게 섞은 --selection 을 씁니다.
+ */
+::selection {
+  background: var(--selection);
+  color: var(--text);
+}
+
+.monaco-editor ::selection {
+  background: var(--selection);
 }
 
 button:focus:not(:focus-visible) {
@@ -798,6 +814,40 @@ button:focus:not(:focus-visible) {
   flex-direction: column;
 }
 
+/* 역할 범례: player → 입장한 플레이어 */
+.flow-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 2px 6px 8px;
+}
+
+.flow-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 10.5px;
+}
+
+.flow-role code {
+  color: var(--accent);
+  font-family: var(--editor-font);
+  font-size: 10px;
+}
+
+.flow-role-arrow {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.flow-role-label {
+  color: var(--text);
+}
+
 .flow-step {
   display: flex;
   gap: 8px;
@@ -1162,10 +1212,55 @@ button:focus:not(:focus-visible) {
   font-size: 11.5px;
 }
 
+/* 문제가 된 실제 코드 줄 — 메시지만 읽지 않고 어떤 줄인지 바로 보이게 */
+.diag-source {
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 1px;
+  padding: 2px 6px;
+  border-left: 2px solid var(--error);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diag-item.warning .diag-source {
+  border-left-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+
+.diag-item.tip .diag-source {
+  border-left-color: var(--tip);
+  background: color-mix(in srgb, var(--tip) 10%, transparent);
+}
+
+/* "고치는 법 / 예시" 라벨 — 설명과 예시를 눈으로 구분합니다 */
+.diag-fix-label {
+  display: inline-block;
+  min-width: 44px;
+  margin-right: 6px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.diag-example-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 100%;
+}
+
 .diag-tip {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .diag-example {
@@ -1179,6 +1274,7 @@ button:focus:not(:focus-visible) {
   font-family: var(--editor-font);
   font-size: 10.5px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .diag-category {
@@ -1460,6 +1556,145 @@ kbd {
 .preset-card.active {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* 미리보기 중인 카드 — 적용된 카드(active)와 구분되는 점선 테두리 */
+.preset-card.previewing {
+  border-color: var(--accent-line);
+  border-style: dashed;
+  box-shadow: 0 0 0 1px var(--accent-line) inset;
+}
+
+.theme-preview-tip {
+  margin: 8px 2px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ── 테마 미리보기 카드 ─────────────────────────────────────────── */
+.theme-preview-wrap {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.theme-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.theme-preview-window {
+  display: flex;
+  flex-direction: column;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.theme-preview-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.theme-preview-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.theme-preview-badge {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.theme-preview-body {
+  display: flex;
+  min-height: 104px;
+}
+
+.theme-preview-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 34px;
+  padding: 9px 9px;
+  border-right: 1px solid var(--border);
+}
+
+.theme-preview-side span {
+  height: 5px;
+  border-radius: 3px;
+}
+
+.theme-preview-code {
+  flex: 1;
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.theme-preview-line {
+  display: flex;
+  gap: 8px;
+  border-radius: 3px;
+  white-space: pre;
+}
+
+.theme-preview-ln {
+  flex: 0 0 12px;
+  text-align: right;
+  user-select: none;
+}
+
+.theme-preview-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.theme-preview-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.theme-preview-swatch i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.theme-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.theme-preview-hint {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.theme-preview-spacer {
+  flex: 1;
 }
 
 .preset-swatches {
@@ -4402,4 +4637,512 @@ kbd {
     max-height: 168px;
     overflow-y: auto;
   }
+}
+
+/* ---------- tutorial spotlight guide (v2.6) ---------- */
+
+/*
+ * 튜토리얼 시각 안내.
+ * 지금 해야 할 곳(에디터 / 검사 목록 / 다음 버튼)만 밝게 남기고 나머지를 어둡게 덮습니다.
+ * 스포트라이트 자체는 클릭을 막지 않아(pointer-events: none) 에디터에 바로 입력할 수 있습니다.
+ */
+.tutorial-spotlight {
+  position: absolute;
+  z-index: 70;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 9999px rgba(4, 8, 14, 0.45),
+    0 0 0 4px var(--accent-soft),
+    0 14px 34px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  transition:
+    top 180ms ease,
+    left 180ms ease,
+    width 180ms ease,
+    height 180ms ease;
+  animation: tutorial-spotlight-in 220ms ease;
+}
+
+@keyframes tutorial-spotlight-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tutorial-guide-badge {
+  position: absolute;
+  width: 268px;
+  max-width: 42vw;
+  padding: 9px 11px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  animation: tutorial-badge-in 220ms ease;
+}
+
+.tutorial-guide-badge.left {
+  right: calc(100% + 14px);
+  top: 16px;
+}
+
+.tutorial-guide-badge.right {
+  left: calc(100% + 14px);
+  top: 0;
+}
+
+.tutorial-guide-badge.up {
+  bottom: calc(100% + 14px);
+  right: 0;
+}
+
+.tutorial-guide-badge::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent-line);
+  transform: rotate(45deg);
+}
+
+.tutorial-guide-badge.left::after {
+  right: -6px;
+  top: 26px;
+  border-left: none;
+  border-bottom: none;
+}
+
+.tutorial-guide-badge.right::after {
+  left: -6px;
+  top: 18px;
+  border-right: none;
+  border-top: none;
+}
+
+.tutorial-guide-badge.up::after {
+  bottom: -6px;
+  right: 30px;
+  border-right: none;
+  border-bottom: none;
+}
+
+@keyframes tutorial-badge-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tutorial-guide-badge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tutorial-guide-badge-step {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tutorial-guide-badge-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.tutorial-guide-badge-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.tutorial-guide-badge-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.tutorial-guide-badge-title svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.tutorial-guide-badge-message {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.tutorial-guide-badge-hint {
+  display: block;
+  margin-top: 7px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--accent);
+  font-family: var(--editor-font);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tutorial-guide-badge-action {
+  margin-top: 9px;
+  width: 100%;
+  justify-content: center;
+}
+
+.tutorial-next-slot {
+  display: inline-flex;
+}
+
+/* ---------- tool palette (Ctrl+I) ---------- */
+
+.tool-palette {
+  width: min(1040px, 100%);
+  height: min(84vh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.tool-palette-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-palette-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--accent);
+}
+
+.tool-palette-title h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.tool-palette-title p {
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.tool-palette-key {
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 10px;
+}
+
+.tool-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  padding: 9px 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-tab {
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.tool-tab:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.tool-tab.active {
+  color: var(--accent);
+  border-color: var(--border);
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.tool-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.tool-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+
+.tool-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.tool-input-prefix {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--editor-font);
+}
+
+.tool-input-prefix input {
+  flex: 1;
+  border: none;
+  background: none;
+  padding: 6px 0;
+  outline: none;
+}
+
+.tool-grid-label {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.tool-slot-grid {
+  display: grid;
+  gap: 3px;
+}
+
+.tool-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-height: 42px;
+  padding: 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  text-align: left;
+  overflow: hidden;
+}
+
+.tool-slot:hover {
+  border-color: var(--accent-line);
+}
+
+.tool-slot.filled {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.tool-slot.actionable {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tool-slot.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.tool-slot-no {
+  color: var(--muted);
+  font-size: 8.5px;
+  line-height: 1;
+}
+
+.tool-slot-name {
+  width: 100%;
+  color: var(--text);
+  font-size: 9.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-slot-plus {
+  margin: 2px auto;
+  color: var(--muted);
+}
+
+.tool-slot-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.tool-slot-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.tool-slot-editor-hint {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.tool-slot-editor-head .icon-btn {
+  margin-left: auto;
+}
+
+.tool-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.tool-note code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--hover);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 10px;
+}
+
+.tool-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--editor-bg);
+}
+
+.tool-preview-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.tool-preview-head span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+
+.tool-preview-code {
+  flex: 1;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.tool-preview-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tool-preview-spacer {
+  flex: 1;
+}
+
+.mini-btn.danger {
+  color: var(--error);
+}
+
+@media (max-width: 900px) {
+  .tool-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 220px);
+  }
+
+  .tool-form {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+/* ---------- draft restore dialog ---------- */
+
+.draft-restore-dialog {
+  width: min(460px, 100%);
+}
+
+.draft-restore-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+
+.draft-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.draft-diff {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 10.5px;
 }

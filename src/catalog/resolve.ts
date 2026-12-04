@@ -1,16 +1,49 @@
 import { addonPackages, findAddonPackage } from "./addons";
 import { defaultMinecraftVersion, minecraftVersions } from "./minecraft";
 import { skriptReleases } from "./skript";
+import { compareVersions } from "./versions";
 import type {
   AddonAvailability,
   AddonPackage,
   EnvironmentConfig,
   MinecraftVersion,
-  SkriptVersion
+  SkriptVersion,
+  VersionRangeSpec
 } from "./types";
 
 export function getCompatibleSkriptReleases(minecraftVersion: MinecraftVersion) {
   return skriptReleases.filter((release) => release.minecraft.includes(minecraftVersion));
+}
+
+/**
+ * 버전이 범위 안에 있는지 확인합니다. min은 포함, max는 미포함입니다.
+ * 범위가 비어 있으면 "제한 없음"으로 봅니다.
+ */
+export function inVersionSpec(version: string, spec?: VersionRangeSpec): boolean {
+  if (!spec) {
+    return true;
+  }
+  if (spec.min && compareVersions(version, spec.min) < 0) {
+    return false;
+  }
+  if (spec.max && compareVersions(version, spec.max) >= 0) {
+    return false;
+  }
+  return true;
+}
+
+/** 범위를 사람이 읽는 문구로 바꿉니다. max는 "미만"임을 분명히 적습니다. */
+export function versionRangeLabel(spec: VersionRangeSpec): string {
+  if (!spec.min && !spec.max) {
+    return "제한 없음";
+  }
+  if (!spec.min) {
+    return `${spec.max} 미만`;
+  }
+  if (!spec.max) {
+    return `${spec.min} 이상`;
+  }
+  return `${spec.min} ~ ${spec.max} 미만`;
 }
 
 export function getRecommendedSkriptVersion(minecraftVersion: MinecraftVersion): SkriptVersion {
@@ -48,14 +81,8 @@ export function legacyAndLatestHint(addon: AddonPackage): string {
   return `같은 버전 하나로 구버전 MC ${min} 서버부터 최신 MC ${max} 서버까지 쓸 수 있습니다.`;
 }
 
-function describeVersionRange(versions: string[] | undefined): string {
-  if (!versions || versions.length === 0) {
-    return "";
-  }
-  if (versions.length === 1) {
-    return versions[0];
-  }
-  return `${versions[versions.length - 1]} ~ ${versions[0]}`;
+function describeVersionRange(spec: VersionRangeSpec | undefined): string {
+  return versionRangeLabel(spec ?? {});
 }
 
 /** 한 애드온이 이 MC/Skript 조합에서 쓸 수 있는지, 못 쓴다면 왜인지 돌려줍니다. */
@@ -73,10 +100,10 @@ export function getAddonAvailability(
   const reasons: string[] = [];
   const { minecraft, skript } = addon.compatibility;
 
-  if (minecraft && minecraft.length > 0 && !minecraft.includes(minecraftVersion)) {
+  if (!inVersionSpec(minecraftVersion, minecraft)) {
     reasons.push(`Minecraft ${minecraftVersion} 미지원 (지원: ${describeVersionRange(minecraft)})`);
   }
-  if (skript && skript.length > 0 && !skript.includes(skriptVersion)) {
+  if (!inVersionSpec(skriptVersion, skript)) {
     reasons.push(`Skript ${skriptVersion} 미지원 (지원: ${describeVersionRange(skript)})`);
   }
 

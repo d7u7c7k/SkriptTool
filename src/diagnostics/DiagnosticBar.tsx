@@ -90,8 +90,19 @@ export function DiagnosticBar({ diagnostics, onJump, onAddAddon, onOpenAddons }:
                 <span className="diag-line">L{item.line}</span>
                 <span className="diag-body">
                   <span className="diag-message">{item.message}</span>
-                  {item.tip && <span className="diag-tip">{item.tip}</span>}
-                  {item.example && <code className="diag-example">{item.example}</code>}
+                  {item.lineText && <code className="diag-source">{item.lineText}</code>}
+                  {item.tip && (
+                    <span className="diag-tip">
+                      <b className="diag-fix-label">고치는 법</b>
+                      {item.tip}
+                    </span>
+                  )}
+                  {item.example && (
+                    <span className="diag-example-row">
+                      <b className="diag-fix-label">예시</b>
+                      <code className="diag-example">{item.example}</code>
+                    </span>
+                  )}
                 </span>
                 {item.fix?.kind === "add-addon" && (
                   <button

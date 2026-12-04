@@ -7,7 +7,8 @@ import {
   House,
   ListTree,
   PanelLeft,
-  Settings as SettingsIcon
+  Settings as SettingsIcon,
+  Wrench
 } from "lucide-react";
 import type { editor } from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -41,6 +42,7 @@ import {
 import { defaultEditorSettings, sanitizeEditorSettings, type EditorSettings } from "./settings/types";
 import { setAddonFixHandler, setCompletionDocuments, setCompletionProject } from "./skriptLanguage";
 import { useTheme } from "./theme/ThemeProvider";
+import { ToolPalette } from "./tools/ToolPalette";
 import { TutorialView } from "./tutorial/TutorialView";
 import { UpdateBanner } from "./updates/UpdateBanner";
 import { useUpdater } from "./updates/useUpdater";
@@ -57,6 +59,7 @@ import { FileTree } from "./workspace/FileTree";
 import { TabBar } from "./workspace/TabBar";
 import { isTabDirty, type OpenTab, type WorkspaceState } from "./workspace/types";
 import { useWorkspace } from "./workspace/useWorkspace";
+import { draftAgeLabel } from "./workspace/drafts";
 
 type Screen = "launcher" | "editor";
 
@@ -93,6 +96,8 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<"library" | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  /** 시각 도구 팔레트(Ctrl+I) */
+  const [toolsOpen, setToolsOpen] = useState(false);
   /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
   const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
@@ -138,7 +143,10 @@ export function App() {
     saveTabAs,
     updateContent,
     closeTab,
-    activateTab
+    activateTab,
+    pendingRestore,
+    restorePendingDraft,
+    discardPendingDraft
   } = useWorkspace(setStatus);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -147,6 +155,8 @@ export function App() {
   const [pendingClose, setPendingClose] = useState<OpenTab | null>(null);
   const [pendingHome, setPendingHome] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  /** 파일 줄 수 (복구 안내에 사용) */
+  const countLinesOf = (text: string) => text.split(/\r\n|\r|\n/).length;
 
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   /** preload가 오래된 빌드면 폴더 선택 메서드가 없을 수 있어 메서드까지 확인합니다. */
@@ -424,6 +434,13 @@ export function App() {
   const runToolShortcut = useCallback(
     (tool: ShortcutToolId) => {
       switch (tool) {
+        case "open-tools":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 도구 팔레트를 쓸 수 있습니다.");
+            return;
+          }
+          setToolsOpen((value) => !value);
+          return;
         case "toggle-inspector":
           if (!workspace) {
             setStatus("프로젝트를 연 뒤에 코드 흐름 패널을 쓸 수 있습니다.");
@@ -751,6 +768,13 @@ export function App() {
                 )}
               </button>
               <button
+                className={`icon-btn ${toolsOpen ? "active" : ""}`}
+                title="도구 팔레트 · 시각 빌더 (Ctrl/Cmd+I)"
+                onClick={() => setToolsOpen(true)}
+              >
+                <Wrench size={15} />
+              </button>
+              <button
                 className={`icon-btn ${inspectorOpen ? "active" : ""}`}
                 title="코드 흐름 패널 (Ctrl/Cmd+Shift+I)"
                 onClick={() => setInspectorOpen((value) => !value)}
@@ -915,6 +939,20 @@ export function App() {
         onStatus={setStatus}
       />
 
+      <ToolPalette
+        open={toolsOpen}
+        onClose={() => setToolsOpen(false)}
+        onStatus={setStatus}
+        onInsert={(code, label) => {
+          const inserted = insertSnippet(code);
+          setStatus(
+            inserted
+              ? `${label} 코드를 커서 위치에 넣었습니다.`
+              : "에디터에 코드를 넣지 못했습니다. 파일을 연 뒤 다시 시도해 주세요."
+          );
+        }}
+      />
+
       <UpdateBanner
         status={updateStatus}
         version={appVersion}
@@ -952,6 +990,31 @@ export function App() {
           }}
           onChange={(next) => void persistEnvironment(next, "확장 구성을 바꿨습니다.")}
         />
+      )}
+
+      {pendingRestore && (
+        <div className="modal-backdrop">
+          <div className="confirm-dialog draft-restore-dialog" role="dialog" aria-label="저장하지 않은 작업 복구">
+            <h3>저장하지 않은 작업이 있습니다</h3>
+            <p>
+              <strong>{pendingRestore.name}</strong> 파일에 저장하지 않고 닫았던 편집 내용이 남아 있습니다. 어느 상태로 열까요?
+            </p>
+            <div className="draft-restore-info">
+              <span className="draft-chip">임시 저장 · {draftAgeLabel(pendingRestore.draft.updatedAt)}</span>
+              <span className="draft-diff">
+                저장된 파일 {countLinesOf(pendingRestore.diskContent)}줄 → 마지막 작성 {countLinesOf(pendingRestore.draft.content)}줄
+              </span>
+            </div>
+            <div className="dialog-actions">
+              <button className="ghost-btn" onClick={discardPendingDraft}>
+                저장된 위치로 돌아오기
+              </button>
+              <button className="primary-btn" onClick={restorePendingDraft}>
+                가장 마지막 작성으로 돌아오기
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {pendingClose && (

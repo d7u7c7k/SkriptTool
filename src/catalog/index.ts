@@ -6,7 +6,8 @@ export type {
   EnvironmentConfig,
   MinecraftVersion,
   SkriptRelease,
-  SkriptVersion
+  SkriptVersion,
+  VersionRangeSpec
 } from "./types";
 export { addonPackages, findAddonPackage } from "./addons";
 export { addonSyntax, syntaxForAddon, type AddonSyntaxRule } from "./addonSyntax";
@@ -23,7 +24,7 @@ export {
   type SnippetVariant,
   type VersionRange
 } from "./snippetTypes";
-export { defaultMinecraftVersion, minecraftVersions } from "./minecraft";
+export { defaultMinecraftVersion, isYearBasedVersion, latestMinecraftVersion, minecraftVersions } from "./minecraft";
 export { skriptReleases } from "./skript";
 export { activeLegacyRules, legacyRules, type LegacyRule } from "./legacy";
 export { atLeast, compareVersions } from "./versions";
@@ -34,10 +35,12 @@ export {
   getCompatibleSkriptReleases,
   getRecommendedSkriptVersion,
   inGameVersionLabel,
+  inVersionSpec,
   legacyAndLatestHint,
   listAddonAvailability,
   parseInGameRange,
   resolveEnvironmentOnMinecraftChange,
   resolveEnvironmentOnSkriptChange,
-  toggleAddon
+  toggleAddon,
+  versionRangeLabel
 } from "./resolve";

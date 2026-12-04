@@ -23,6 +23,8 @@ export type Diagnostic = {
   category: DiagnosticCategory;
   /** 한 줄 요약 */
   message: string;
+  /** 문제가 된 줄의 실제 코드 (진단 바에 그대로 보여 줍니다) */
+  lineText?: string;
   /** 왜 중요한지 / 어떻게 고치는지 */
   tip?: string;
   /** 바로 따라 쓸 수 있는 예시 */

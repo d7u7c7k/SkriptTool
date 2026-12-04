@@ -1,6 +1,7 @@
 import { findAddonPackage, getAddonAvailability, type EnvironmentConfig } from "../../catalog";
 import { addonSnippetsFor } from "../../catalog/addonSnippets";
 import { coreSnippets } from "../../catalog/snippets";
+import { keywordSortText, keywordSpecs, type KeywordSpec } from "./keywords";
 import {
   inVersionRange,
   plainSnippetText,
@@ -23,7 +24,18 @@ import {
  * Monaco 를 모르는 값(문자열·숫자)만 다루므로 node 로 그대로 시험할 수 있습니다.
  */
 
-export type CompletionKind = "variable" | "global" | "function" | "command" | "option" | "snippet" | "addon";
+export type CompletionKind =
+  | "variable"
+  | "global"
+  | "function"
+  | "command"
+  | "option"
+  | "snippet"
+  | "addon"
+  /** 낱개 키워드·구문 (on, command, trigger:, permission: …) */
+  | "keyword"
+  /** 값·표현식 (player, attacker, loop-player …) */
+  | "expression";
 
 export type CompletionCandidate = {
   label: string;
@@ -238,6 +250,33 @@ function snippetCandidates(
   return candidates;
 }
 
+/** 기본 키워드·표현식 후보. 스니펫보다 뒤에 두므로 같은 라벨은 스니펫이 이깁니다. */
+function keywordCandidates(
+  specs: KeywordSpec[],
+  options: { where: "root" | "body"; indentText: string; wordStartColumn: number }
+): CompletionCandidate[] {
+  const candidates: CompletionCandidate[] = [];
+  for (const spec of specs) {
+    if (spec.where !== "any" && spec.where !== options.where) {
+      continue;
+    }
+    const isExpression = spec.group === "expression";
+    const insertText = isExpression ? spec.insert : applyIndent(spec.insert, options.indentText);
+    candidates.push({
+      label: spec.label,
+      kind: isExpression ? "expression" : "keyword",
+      detail: spec.detail,
+      documentation: spec.doc,
+      insertText,
+      isSnippet: !isExpression && spec.insert.includes("${"),
+      replaceFromColumn: options.wordStartColumn,
+      filterText: [spec.label, spec.insert, ...(spec.match ?? [])].join(" "),
+      sortText: keywordSortText(spec)
+    });
+  }
+  return candidates;
+}
+
 type BraceInsertOptions = {
   /** `{` 자동 닫힘이 있어 `}` 가 이미 있는지 */
   autoClosed: boolean;
@@ -410,6 +449,10 @@ export function buildCompletionCandidates(input: CompletionInput): CompletionCan
     ...snippetCandidates(coreSnippets, { where, skriptVersion, environment, indentText })
   );
 
+  // 기본 키워드·구문·표현식 (on, command, send, player, loop-player …)
+  // 스니펫 뒤에 넣어 같은 라벨은 더 자세한 스니펫이 남습니다.
+  candidates.push(...keywordCandidates(keywordSpecs, { where, indentText, wordStartColumn: input.wordStartColumn }));
+
   // 프로젝트에 추가된 애드온 스니펫 (지금 버전 조합과 호환되는 애드온만)
   if (environment) {
     for (const addonId of environment.addons) {
@@ -427,8 +470,9 @@ export function buildCompletionCandidates(input: CompletionInput): CompletionCan
   }
 
   // 줄 앞부분에 맞춰 스니펫이 줄 전체를 바꿔야 하면 그 시작 열로 맞춥니다.
+  // 표현식(player's name …)은 단어만 바꿔야 하므로 건드리지 않습니다.
   for (const candidate of candidates) {
-    if (!candidate.isSnippet || candidate.kind === "function") {
+    if (!candidate.isSnippet || candidate.kind === "function" || candidate.kind === "expression") {
       continue;
     }
     candidate.replaceFromColumn = replacementStartColumn(
@@ -441,12 +485,15 @@ export function buildCompletionCandidates(input: CompletionInput): CompletionCan
   return dedupe(candidates);
 }
 
-/** 같은 라벨이 겹치면 먼저 온 후보를 남깁니다. */
+/**
+ * 같은 라벨이 겹치면 먼저 온 후보를 남깁니다.
+ * (스니펫을 키워드보다 먼저 넣으므로, 같은 글자면 설명이 자세한 스니펫이 남습니다.)
+ */
 function dedupe(candidates: CompletionCandidate[]): CompletionCandidate[] {
   const seen = new Set<string>();
   const result: CompletionCandidate[] = [];
   for (const candidate of candidates) {
-    const key = `${candidate.kind}:${candidate.label}`;
+    const key = candidate.label;
     if (seen.has(key)) {
       continue;
     }

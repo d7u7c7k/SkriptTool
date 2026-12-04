@@ -17,6 +17,7 @@ export type ShortcutKeyCombo = {
 
 /** 앱 안의 도구·패널을 여는 액션 */
 export type ShortcutToolId =
+  | "open-tools"
   | "toggle-inspector"
   | "toggle-sidebar"
   | "open-settings"
@@ -47,6 +48,7 @@ export type ShortcutBinding = {
 export const SHORTCUT_STORAGE_KEY = "skripttool.shortcuts.v1";
 
 export const SHORTCUT_TOOL_LABELS: Record<ShortcutToolId, string> = {
+  "open-tools": "도구 팔레트(시각 빌더) 열기",
   "toggle-inspector": "코드 흐름 인스펙터 열기/닫기",
   "toggle-sidebar": "파일 사이드바 열기/닫기",
   "open-settings": "설정 열기",
@@ -59,6 +61,7 @@ export const SHORTCUT_TOOL_LABELS: Record<ShortcutToolId, string> = {
 };
 
 export const SHORTCUT_TOOL_ORDER: ShortcutToolId[] = [
+  "open-tools",
   "open-tutorial",
   "open-settings",
   "open-environment",
@@ -77,12 +80,13 @@ function combo(ctrl: boolean, alt: boolean, shift: boolean, key: string): Shortc
 /** 처음 실행할 때 넣어 두는 기본 단축키 */
 export const defaultShortcutBindings: ShortcutBinding[] = [
   {
-    id: "preset-inventory",
-    label: "player's inventory",
+    // v2.6: Ctrl+I 는 `player's inventory` 대신 도구 팔레트(시각 빌더)를 엽니다.
+    id: "preset-tools",
+    label: "도구 팔레트",
     combo: combo(true, false, false, "i"),
-    action: { type: "insert", code: "player's inventory" },
+    action: { type: "tool", tool: "open-tools" },
     enabled: true,
-    presetId: "preset-inventory"
+    presetId: "preset-tools"
   },
   {
     id: "preset-loop-players",
@@ -339,6 +343,24 @@ function sanitizeCombo(value: unknown): ShortcutKeyCombo | null {
 }
 
 /**
+ * 예전 기본값(`Ctrl+I` → `player's inventory` 삽입)을 쓰던 저장값을 도구 팔레트로 옮깁니다.
+ * 사용자가 직접 만든 삽입 단축키는 건드리지 않도록, 기본 프리셋(preset-inventory)에서 온 것만 바꿉니다.
+ */
+export function migrateLegacyShortcuts(bindings: ShortcutBinding[]): ShortcutBinding[] {
+  return bindings.map((binding) => {
+    if (binding.presetId !== "preset-inventory") {
+      return binding;
+    }
+    return {
+      ...binding,
+      label: "도구 팔레트",
+      action: { type: "tool", tool: "open-tools" },
+      presetId: "preset-tools"
+    };
+  });
+}
+
+/**
  * localStorage에서 읽은 값을 검증합니다.
  * 단축키가 하나도 남지 않으면 null을 돌려 기본 프리셋을 쓰게 합니다.
  */
@@ -374,7 +396,7 @@ export function sanitizeShortcutBindings(value: unknown): ShortcutBinding[] | nu
       presetId
     });
   });
-  return bindings.length > 0 ? bindings : null;
+  return bindings.length > 0 ? migrateLegacyShortcuts(bindings) : null;
 }
 
 export function cloneDefaultShortcuts(): ShortcutBinding[] {

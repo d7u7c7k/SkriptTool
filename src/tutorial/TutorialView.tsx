@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Circle,
+  Crosshair,
   Eye,
   EyeOff,
   Info,
@@ -14,7 +15,7 @@ import {
   Target,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SkriptEditor } from "../editor/SkriptEditor";
 import { usePersistentState } from "../lib/usePersistentState";
 import type { EditorSettings } from "../settings/types";
@@ -32,6 +33,7 @@ import {
   type TutorialMission,
   type TutorialStep
 } from "./missions";
+import { TUTORIAL_GUIDE_STORAGE_KEY, guideForStep, sanitizeGuideEnabled } from "./guide";
 import {
   TUTORIAL_STORAGE_KEY,
   defaultTutorialProgress,
@@ -85,6 +87,12 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
   const [showSolution, setShowSolution] = useState(false);
   /** 아직 아무 스텝도 통과하지 않았으면 안내를 펼쳐 둡니다. */
   const [guideOpen, setGuideOpen] = useState(() => progress.completed.length === 0);
+  /** 화면 위 시각 안내(스포트라이트) 켜기/끄기 — 한 번 끄면 기억합니다. */
+  const [visualGuide, setVisualGuide] = usePersistentState<boolean>(
+    TUTORIAL_GUIDE_STORAGE_KEY,
+    true,
+    sanitizeGuideEnabled
+  );
 
   const step = findTutorialStep(activeStepId) ?? tutorialSteps[0];
   const mission = findMissionOfStep(step.id) ?? tutorialMissions[0];
@@ -94,6 +102,77 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
   const allDone = progress.completed.length === tutorialSteps.length;
   const passed = validation.passed;
   const stepDone = progress.completed.includes(step.id);
+
+  // ── 시각 안내(스포트라이트) ─────────────────────────────────────────
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const editorBoxRef = useRef<HTMLDivElement | null>(null);
+  const checksBoxRef = useRef<HTMLDivElement | null>(null);
+  const nextSlotRef = useRef<HTMLDivElement | null>(null);
+  const [spotlight, setSpotlight] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+
+  const firstFailing = validation.checks.find((item) => !item.ok);
+  /** 검사 결과가 그대로면 재측정하지 않도록 문자열로 요약합니다. */
+  const checksSignature = validation.checks.map((item) => `${item.id}:${item.ok ? 1 : 0}`).join("|");
+  const guide = useMemo(
+    () =>
+      guideForStep({
+        stepId: step.id,
+        goal: step.goal,
+        passed,
+        done: stepDone,
+        failingDetail: firstFailing?.detail,
+        failingLabel: firstFailing?.label
+      }),
+    [firstFailing?.detail, firstFailing?.label, passed, step.goal, step.id, stepDone]
+  );
+
+  /** 지금 가리켜야 할 요소를 오버레이 좌표로 재어 둡니다. */
+  const measureSpotlight = useCallback(() => {
+    const host = overlayRef.current;
+    const target =
+      guide.anchor === "editor"
+        ? editorBoxRef.current
+        : guide.anchor === "checks"
+          ? checksBoxRef.current
+          : nextSlotRef.current;
+    if (!host || !target) {
+      setSpotlight(null);
+      return;
+    }
+    const hostRect = host.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) {
+      setSpotlight(null);
+      return;
+    }
+    const pad = 5;
+    setSpotlight({
+      top: rect.top - hostRect.top - pad,
+      left: rect.left - hostRect.left - pad,
+      width: rect.width + pad * 2,
+      height: rect.height + pad * 2
+    });
+  }, [guide.anchor]);
+
+  useEffect(() => {
+    if (!open || !visualGuide) {
+      setSpotlight(null);
+      return;
+    }
+    const frame = requestAnimationFrame(measureSpotlight);
+    const observer = new ResizeObserver(() => measureSpotlight());
+    for (const element of [overlayRef.current, editorBoxRef.current, checksBoxRef.current, nextSlotRef.current]) {
+      if (element) {
+        observer.observe(element);
+      }
+    }
+    window.addEventListener("resize", measureSpotlight);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", measureSpotlight);
+    };
+  }, [checksSignature, guide.anchor, guideOpen, measureSpotlight, open, step.id, visualGuide]);
 
   useEffect(() => {
     if (!open || !passed || progress.completed.includes(step.id)) {
@@ -161,7 +240,7 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
   };
 
   return (
-    <div className="tutorial-overlay" role="dialog" aria-label="캠페인 튜토리얼">
+    <div className="tutorial-overlay" role="dialog" aria-label="캠페인 튜토리얼" ref={overlayRef}>
       <header className="tutorial-top">
         <div className="tutorial-heading">
           <span className="tutorial-badge">CAMPAIGN</span>
@@ -170,6 +249,13 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
             <p>미션을 하나씩 클리어하며 이벤트·명령어·변수를 직접 익힙니다</p>
           </div>
         </div>
+        <button
+          className={`tutorial-guide-toggle ${visualGuide ? "active" : ""}`}
+          onClick={() => setVisualGuide((value) => !value)}
+          title="화면 위 시각 안내(스포트라이트)를 켜고 끕니다"
+        >
+          <Crosshair size={13} /> {visualGuide ? "시각 안내 켜짐" : "시각 안내 꺼짐"}
+        </button>
         <button
           className={`tutorial-guide-toggle ${guideOpen ? "active" : ""}`}
           onClick={() => setGuideOpen((value) => !value)}
@@ -310,7 +396,7 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               </div>
             </section>
 
-            <div className="tutorial-checks">
+            <div className="tutorial-checks" ref={checksBoxRef}>
               <div className="tutorial-checks-head">
                 <span>실시간 검사</span>
                 <span className={passed ? "ok" : "pending"}>
@@ -387,7 +473,7 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
             </span>
             <span className="tutorial-editor-hint">왼쪽 목표·예문을 보고 오른쪽에 직접 입력하세요</span>
           </div>
-          <div className="tutorial-editor">
+          <div className="tutorial-editor" ref={editorBoxRef}>
             <SkriptEditor
               tab={tab}
               theme={theme}
@@ -411,13 +497,46 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
             </span>
             <span className="tutorial-foot-spacer" />
             {passed && nextStepId && (
-              <button className="primary-btn" onClick={goNext}>
-                다음 스텝 <ChevronRight size={13} />
-              </button>
+              <div className="tutorial-next-slot" ref={nextSlotRef}>
+                <button className="primary-btn" onClick={goNext}>
+                  다음 스텝 <ChevronRight size={13} />
+                </button>
+              </div>
             )}
           </div>
         </section>
       </div>
+
+      {visualGuide && spotlight && (
+        <div
+          className="tutorial-spotlight"
+          style={{ top: spotlight.top, left: spotlight.left, width: spotlight.width, height: spotlight.height }}
+          aria-hidden="true"
+        >
+          <div className={`tutorial-guide-badge ${guide.arrow}`} role="status">
+            <div className="tutorial-guide-badge-head">
+              <span className="tutorial-guide-badge-step">STEP {step.id}</span>
+              <button
+                className="tutorial-guide-badge-close"
+                onClick={() => setVisualGuide(false)}
+                title="시각 안내 끄기"
+              >
+                <X size={11} />
+              </button>
+            </div>
+            <strong className="tutorial-guide-badge-title">
+              <Crosshair size={12} /> {guide.title}
+            </strong>
+            <p className="tutorial-guide-badge-message">{guide.message}</p>
+            {guide.hint && <code className="tutorial-guide-badge-hint">{guide.hint}</code>}
+            {guide.anchor === "next" && (
+              <button className="primary-btn tutorial-guide-badge-action" onClick={goNext}>
+                다음 스텝 <ChevronRight size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

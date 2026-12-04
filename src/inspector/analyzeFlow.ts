@@ -261,16 +261,17 @@ function describeEvent(header: string): string {
 }
 
 export function describeTrigger(trigger: TriggerBlock): { title: string; detail: string } {
+  const roles = rolesForTrigger(trigger);
   if (trigger.kind === "command") {
     return {
       title: "명령어 실행",
-      detail: `누군가 \`${trigger.name}\` 명령어를 실행하면 trigger: 블록이 실행됩니다. permission: 이 있으면 권한을 먼저 검사합니다.`
+      detail: `누군가 \`${trigger.name}\` 명령어를 실행하면 trigger: 블록이 실행됩니다. 실행한 플레이어는 \`player\`(= ${roles.player})이고, 콘솔이 실행했다면 \`sender\` 입니다. permission: 이 있으면 권한을 먼저 검사합니다.`
     };
   }
   if (trigger.kind === "function") {
     return {
       title: "함수 호출",
-      detail: `다른 트리거나 스크립트에서 \`${trigger.name}\`을 호출하면 함수 본문이 실행됩니다. 함수는 호출한 쪽의 흐름 안에서 실행됩니다.`
+      detail: `다른 트리거나 스크립트에서 \`${trigger.name}\`을 호출하면 함수 본문이 실행됩니다. 함수는 호출한 쪽의 흐름 안에서 실행되고, \`player\` 는 ${roles.player}입니다.`
     };
   }
   if (trigger.kind === "periodic") {
@@ -279,14 +280,147 @@ export function describeTrigger(trigger: TriggerBlock): { title: string; detail:
       detail: `\`${trigger.name}\`마다 자동으로 실행됩니다. 주기가 짧을수록 서버 부하가 커지니 안에 무거운 반복을 넣지 않도록 주의하세요.`
     };
   }
+  const roleNote = roles.player && roles.player !== "플레이어" ? ` 여기서 \`player\` 는 ${roles.player}입니다.` : "";
   return {
     title: "이벤트 발생",
-    detail: `${describeEvent(trigger.header)} 이 블록이 시작됩니다. 아래 단계를 위에서 아래로 실행합니다.`
+    detail: `${describeEvent(trigger.header)} 이 블록이 시작됩니다.${roleNote} 아래 단계를 위에서 아래로 실행합니다.`
   };
 }
 
 function scopeLabel(name: string): string {
   return name.startsWith("_") ? `지역 변수 {${name}}` : `전역 변수 {${name}}`;
+}
+
+/* ── 이벤트 문맥의 역할 이름 ───────────────────────────────────────────
+ * 같은 `player` 라도 `on join` 이면 "입장한 플레이어", `command` 면 "명령어를 실행한 플레이어"입니다.
+ * 흐름 설명에서 `player` 를 그대로 쓰면 초보자가 누구인지 알 수 없어, 트리거에 맞는 이름으로 바꿔 보여 줍니다.
+ */
+
+export type RoleContext = {
+  /** `player` / `event-player` 를 가리키는 이름 */
+  player: string;
+  /** `sender` (명령어 실행자) */
+  sender?: string;
+  /** `victim` */
+  victim?: string;
+  /** `attacker` */
+  attacker?: string;
+  /** 반복문 안에서의 `loop-player` */
+  loopPlayer?: string;
+};
+
+export type RoleLegendItem = { raw: string; label: string };
+
+const PROPERTY_KOREAN: Record<string, string> = {
+  name: "이름",
+  health: "체력",
+  inventory: "인벤토리",
+  location: "위치",
+  world: "월드",
+  uuid: "UUID",
+  gamemode: "게임 모드",
+  level: "레벨",
+  exp: "경험치",
+  food: "배고픔"
+};
+
+function roleFor(token: string, roles: RoleContext): string | null {
+  const value = token.trim().toLowerCase();
+  if (value === "player" || value === "event-player") {
+    return roles.player;
+  }
+  if (value === "loop-player") {
+    return roles.loopPlayer ?? null;
+  }
+  if (value === "sender") {
+    return roles.sender ?? null;
+  }
+  if (value === "attacker") {
+    return roles.attacker ?? null;
+  }
+  if (value === "victim") {
+    return roles.victim ?? null;
+  }
+  return null;
+}
+
+/** 대상 표현을 "입장한 플레이어(player)" 처럼 역할 이름과 원래 코드를 함께 보여 줍니다. */
+export function describeTarget(target: string, roles: RoleContext): string {
+  const trimmed = target.trim();
+  if (!trimmed) {
+    return "대상";
+  }
+  const possessive = /^(player|event-player|loop-player|sender|attacker|victim)'s\s+(.+)$/i.exec(trimmed);
+  if (possessive) {
+    const role = roleFor(possessive[1], roles);
+    if (role) {
+      const property = possessive[2].trim();
+      return `${role}의 ${PROPERTY_KOREAN[property.toLowerCase()] ?? property}`;
+    }
+  }
+  const role = roleFor(trimmed, roles);
+  if (role) {
+    return `${role}(${trimmed})`;
+  }
+  return `\`${trimmed}\``;
+}
+
+const EVENT_ROLE_RULES: Array<{ test: RegExp; roles: Omit<RoleContext, "loopPlayer"> }> = [
+  { test: /^(first join|join)$/i, roles: { player: "입장한 플레이어" } },
+  { test: /^(quit|disconnect)$/i, roles: { player: "퇴장한 플레이어" } },
+  { test: /^respawn/i, roles: { player: "부활한 플레이어" } },
+  { test: /^chat$/i, roles: { player: "채팅한 플레이어" } },
+  { test: /^break/i, roles: { player: "블록을 캔 플레이어" } },
+  { test: /^place/i, roles: { player: "블록을 설치한 플레이어" } },
+  { test: /^inventory click/i, roles: { player: "인벤토리를 클릭한 플레이어" } },
+  { test: /^right ?click/i, roles: { player: "우클릭한 플레이어" } },
+  { test: /^left ?click/i, roles: { player: "좌클릭한 플레이어" } },
+  { test: /^damage/i, roles: { player: "플레이어", victim: "피해자", attacker: "공격자" } },
+  { test: /^death/i, roles: { player: "플레이어", victim: "죽은 플레이어", attacker: "공격자" } },
+  { test: /^shoot/i, roles: { player: "활을 쏜 플레이어" } },
+  { test: /^consume/i, roles: { player: "음식을 먹은 플레이어" } },
+  { test: /^walk|^move/i, roles: { player: "움직이는 플레이어" } },
+  { test: /^(load|server load)/i, roles: { player: "서버" } },
+  { test: /^unload/i, roles: { player: "서버" } }
+];
+
+/** 트리거 종류·이벤트 이름에 맞는 역할 이름을 정합니다. */
+export function rolesForTrigger(trigger: TriggerBlock): RoleContext {
+  if (trigger.kind === "command") {
+    return {
+      player: "명령어를 실행한 플레이어",
+      sender: "명령어 실행자(콘솔일 수도 있음)"
+    };
+  }
+  if (trigger.kind === "function") {
+    return { player: "함수를 부른 곳의 플레이어" };
+  }
+  if (trigger.kind === "periodic") {
+    return { player: "플레이어" };
+  }
+  const name = trigger.header.replace(/^on\s+/i, "").trim();
+  const rule = EVENT_ROLE_RULES.find((entry) => entry.test.test(name));
+  return { ...(rule?.roles ?? { player: "이벤트의 플레이어" }) };
+}
+
+/** 흐름 상단에 보여 줄 "player → 입장한 플레이어" 범례 */
+export function rolesLegend(trigger: TriggerBlock): RoleLegendItem[] {
+  const roles = rolesForTrigger(trigger);
+  const items: RoleLegendItem[] = [];
+  // 피해자/공격자만 있는 데미지·사망 이벤트에서는 `player` 범례를 생략합니다.
+  if (roles.player && roles.player !== "플레이어") {
+    items.push({ raw: "player", label: roles.player });
+  }
+  if (roles.sender) {
+    items.push({ raw: "sender", label: roles.sender });
+  }
+  if (roles.victim) {
+    items.push({ raw: "victim", label: roles.victim });
+  }
+  if (roles.attacker) {
+    items.push({ raw: "attacker", label: roles.attacker });
+  }
+  return items;
 }
 
 function variableName(text: string): string | null {
@@ -296,7 +430,7 @@ function variableName(text: string): string | null {
 
 type Explained = { type: FlowStepType; title: string; detail: string };
 
-function explainFlowLine(code: string): Explained {
+function explainFlowLine(code: string, roles: RoleContext = { player: "플레이어" }): Explained {
   const plain = trimColon(code);
 
   if (/^if\b/i.test(plain)) {
@@ -449,7 +583,7 @@ function explainFlowLine(code: string): Explained {
     return {
       type: "action",
       title: "메시지 전송",
-      detail: target ? `\`${target}\` 에게 "${message}" 메시지를 보냅니다.` : `"${message}" 메시지를 보냅니다.`
+      detail: target ? `${describeTarget(target, roles)}에게 "${message}" 메시지를 보냅니다.` : `"${message}" 메시지를 보냅니다.`
     };
   }
   const broadcastMatch = /^broadcast\s+(.+)$/i.exec(plain);
@@ -462,30 +596,48 @@ function explainFlowLine(code: string): Explained {
   }
 
   if (/^(give|take)\b/i.test(plain)) {
+    const isGive = /^give/i.test(plain);
+    const match = /^(?:give|take)\s+(.+?)\s+(?:to|from)\s+(.+)$/i.exec(plain);
     return {
       type: "action",
-      title: /^give/i.test(plain) ? "아이템 지급" : "아이템 회수",
-      detail: `\`${plain}\` — 대상의 인벤토리에서 아이템을 ${/^give/i.test(plain) ? "지급" : "회수"}합니다.`
+      title: isGive ? "아이템 지급" : "아이템 회수",
+      detail: match
+        ? `${describeTarget(match[2], roles)}의 인벤토리에서 아이템을 ${isGive ? "지급" : "회수"}합니다. (\`${match[1].trim()}\`)`
+        : `\`${plain}\` — 대상의 인벤토리에서 아이템을 ${isGive ? "지급" : "회수"}합니다.`
     };
   }
   if (/^teleport\b/i.test(plain)) {
-    return { type: "action", title: "이동", detail: `\`${plain}\` — 대상의 위치를 바꿉니다.` };
+    const match = /^teleport\s+(.+?)\s+to\s+(.+)$/i.exec(plain);
+    return {
+      type: "action",
+      title: "이동",
+      detail: match
+        ? `${describeTarget(match[1], roles)}을(를) \`${match[2].trim()}\`(으)로 옮깁니다.`
+        : `\`${plain}\` — 대상의 위치를 바꿉니다.`
+    };
   }
   if (/^(damage|kill|heal|feed)\b/i.test(plain)) {
+    const match = /^(damage|kill|heal|feed)\s+(.+?)(?:\s+(?:by|with)\s+(.+))?$/i.exec(plain);
+    const verb = match ? { damage: "데미지를 줍니다", kill: "죽입니다", heal: "체력을 회복시킵니다", feed: "배고픔을 채웁니다" }[match[1].toLowerCase() as "damage" | "kill" | "heal" | "feed"] : "상태를 바꿉니다";
     return {
       type: "action",
       title: "엔티티 상태 변경",
-      detail: `\`${plain}\` — 대상의 체력/상태를 바꿉니다.`
+      detail: match ? `${describeTarget(match[2], roles)}에게 ${verb}.` : `\`${plain}\` — 대상의 체력/상태를 바꿉니다.`
     };
   }
   if (/^apply\b/i.test(plain)) {
     return { type: "action", title: "효과 적용", detail: `\`${plain}\` — 포션 효과를 적용합니다.` };
   }
   if (/^(open|close)\b/i.test(plain)) {
+    const match = /^(open|close)\s+(.+?)(?:\s+to\s+(.+))?$/i.exec(plain);
+    const isOpen = /^open/i.test(plain);
+    const who = match?.[3]?.trim();
     return {
       type: "action",
-      title: /^open/i.test(plain) ? "GUI 열기" : "GUI 닫기",
-      detail: `\`${plain}\` — 인벤토리/GUI를 ${/^open/i.test(plain) ? "엽니다" : "닫습니다"}.`
+      title: isOpen ? "GUI 열기" : "GUI 닫기",
+      detail: who
+        ? `${describeTarget(who, roles)}에게 GUI(${match?.[2].trim() ?? ""})를 ${isOpen ? "엽니다" : "닫습니다"}.`
+        : `\`${plain}\` — 인벤토리/GUI를 ${isOpen ? "엽니다" : "닫습니다"}.`
     };
   }
   if (/^execute\b/i.test(plain)) {
@@ -517,6 +669,7 @@ const COMMAND_META = /^(permission|permission message|description|aliases|usage|
 export function buildFlow(content: string, trigger: TriggerBlock): FlowStep[] {
   const lines = content.split(/\r\n|\r|\n/);
   const described = describeTrigger(trigger);
+  const baseRoles = rolesForTrigger(trigger);
   const steps: FlowStep[] = [
     {
       id: `flow-${trigger.line}`,
@@ -530,6 +683,8 @@ export function buildFlow(content: string, trigger: TriggerBlock): FlowStep[] {
   ];
 
   const indentLevels = [0];
+  /** 지금 줄이 어느 반복문 안에 있는지 (loop-player 역할 이름을 정합니다) */
+  const loopStack: Array<{ indent: number; label: string }> = [];
 
   for (let index = trigger.bodyStartLine - 1; index < trigger.endLine && index < lines.length; index += 1) {
     const raw = lines[index];
@@ -552,7 +707,16 @@ export function buildFlow(content: string, trigger: TriggerBlock): FlowStep[] {
       indentLevels.push(indent);
     }
     const depth = Math.min(indentLevels.length - 1, 6);
-    const explained = explainFlowLine(code);
+
+    while (loopStack.length > 0 && indent <= loopStack[loopStack.length - 1].indent) {
+      loopStack.pop();
+    }
+    const roles: RoleContext = {
+      ...baseRoles,
+      loopPlayer: loopStack.length > 0 ? loopStack[loopStack.length - 1].label : baseRoles.loopPlayer
+    };
+
+    const explained = explainFlowLine(code, roles);
 
     steps.push({
       id: `flow-${index + 1}`,
@@ -563,6 +727,10 @@ export function buildFlow(content: string, trigger: TriggerBlock): FlowStep[] {
       detail: explained.detail,
       code
     });
+
+    if (/^loop\s+all\s+players\b/i.test(trimColon(code))) {
+      loopStack.push({ indent, label: "반복 중인 각 플레이어" });
+    }
   }
 
   return steps;
