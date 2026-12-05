@@ -24,21 +24,35 @@ export {
   type SnippetVariant,
   type VersionRange
 } from "./snippetTypes";
-export { defaultMinecraftVersion, isYearBasedVersion, latestMinecraftVersion, minecraftVersions } from "./minecraft";
+export {
+  defaultMinecraftVersion,
+  isSupportedMinecraftVersion,
+  isYearBasedVersion,
+  latestMinecraftVersion,
+  minecraftVersionGroups,
+  minecraftVersionOptionLabel,
+  minecraftVersions,
+  openYearLineMax,
+  type MinecraftVersionGroup
+} from "./minecraft";
 export { skriptReleases } from "./skript";
 export { activeLegacyRules, legacyRules, type LegacyRule } from "./legacy";
-export { atLeast, compareVersions } from "./versions";
+export { atLeast, compareVersions, expandWildcardVersion, isWildcardVersion } from "./versions";
 export {
+  checkInGameVersionLabel,
   createDefaultEnvironment,
   getAddonAvailability,
   getCompatibleAddons,
   getCompatibleSkriptReleases,
   getRecommendedSkriptVersion,
+  inGameRangeIsOpen,
+  inGameRangeTop,
   inGameVersionLabel,
   inVersionSpec,
   legacyAndLatestHint,
   listAddonAvailability,
   parseInGameRange,
+  releaseSupportsMinecraft,
   resolveEnvironmentOnMinecraftChange,
   resolveEnvironmentOnSkriptChange,
   toggleAddon,

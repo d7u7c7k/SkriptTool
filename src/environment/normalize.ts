@@ -3,20 +3,23 @@ import {
   getAddonAvailability,
   getCompatibleSkriptReleases,
   getRecommendedSkriptVersion,
-  minecraftVersions,
+  isSupportedMinecraftVersion,
   type EnvironmentConfig
 } from "../catalog";
 
 /**
  * 저장된 환경(프로젝트 설정)을 카탈로그 기준으로 검증합니다.
  * 알 수 없는 버전이나 지금 조합에 없는 애드온은 조용히 걸러냅니다.
+ *
+ * 목록에 없는 26.n·"26.x"도 프로젝트 설정으로 저장될 수 있으므로
+ * 단순 목록 포함 여부가 아니라 isSupportedMinecraftVersion 으로 판단합니다.
  */
 export function normalizeEnvironment(value: unknown): EnvironmentConfig | null {
   if (!value || typeof value !== "object") {
     return null;
   }
   const candidate = value as Partial<EnvironmentConfig>;
-  if (typeof candidate.minecraftVersion !== "string" || !minecraftVersions.includes(candidate.minecraftVersion)) {
+  if (typeof candidate.minecraftVersion !== "string" || !isSupportedMinecraftVersion(candidate.minecraftVersion)) {
     return null;
   }
   const minecraftVersion = candidate.minecraftVersion;

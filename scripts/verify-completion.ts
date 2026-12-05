@@ -77,17 +77,26 @@ import {
 } from "../src/tutorial/validate";
 import {
   addonPackages,
+  checkInGameVersionLabel,
   compareVersions,
   createDefaultEnvironment,
+  expandWildcardVersion,
   findAddonPackage,
   getAddonAvailability,
   getCompatibleSkriptReleases,
   getRecommendedSkriptVersion,
+  inGameVersionLabel,
   inVersionSpec,
+  isSupportedMinecraftVersion,
   latestMinecraftVersion,
+  minecraftVersionGroups,
+  minecraftVersionOptionLabel,
   minecraftVersions,
+  resolveEnvironmentOnMinecraftChange,
+  toggleAddon,
   versionRangeLabel
 } from "../src/catalog";
+import { normalizeEnvironment } from "../src/environment/normalize";
 import { analyzeDiagnostics } from "../src/diagnostics/analyze";
 import { keywordSpecs } from "../src/editor/completion/keywords";
 import { analyzeSkript, buildFlow, describeTarget, rolesLegend } from "../src/inspector/analyzeFlow";
@@ -1079,56 +1088,143 @@ section("10. Electron 앱 메뉴·폴더 선택 안전장치");
 // ── 11. Minecraft 26.x · Skript 최신 릴리스 호환 (v2.6 피드백 1) ──────────
 section("11. Minecraft 26.x 표시·호환");
 {
-  check("26.3이 버전 목록 맨 앞에 있다", minecraftVersions[0] === "26.3", minecraftVersions.join(", "));
-  check("26.2 · 26.1도 목록에 있다", minecraftVersions.includes("26.2") && minecraftVersions.includes("26.1"));
+  check("26.4가 버전 목록 맨 앞에 있다", minecraftVersions[0] === "26.4", minecraftVersions.join(", "));
+  check(
+    "26.3 · 26.2 · 26.1도 목록에 있다",
+    ["26.4", "26.3", "26.2", "26.1"].every((version) => minecraftVersions.includes(version))
+  );
+  check("26 라인 전체를 뜻하는 26.x 표기를 고를 수 있다", minecraftVersions.includes("26.x"));
   check(
     "26.x가 1.21.x보다 앞(최신순)에 온다",
-    minecraftVersions.indexOf("26.3") < minecraftVersions.indexOf("1.21.8") &&
+    minecraftVersions.indexOf("26.4") < minecraftVersions.indexOf("1.21.8") &&
       minecraftVersions.indexOf("26.1") < minecraftVersions.indexOf("1.21.8")
   );
-  check("비교 함수가 26 > 1 로 동작한다", compareVersions("26.3", "1.21.8") > 0 && compareVersions("26.1", "1.21.10") > 0);
-  check("최신 버전 상수가 26.3이다", latestMinecraftVersion === "26.3", latestMinecraftVersion);
+  check("비교 함수가 26 > 1 로 동작한다", compareVersions("26.4", "1.21.8") > 0 && compareVersions("26.1", "1.21.10") > 0);
+  check("26.4 다음의 26.10도 26.4보다 큰 버전으로 본다", compareVersions("26.10", "26.4") > 0);
+  check("최신 버전 상수가 26.4다", latestMinecraftVersion === "26.4", latestMinecraftVersion);
 
-  const for263 = getCompatibleSkriptReleases("26.3");
-  check("26.3에서 고를 수 있는 Skript 릴리스가 있다", for263.length > 0, String(for263.length));
-  check("26.3의 Skript 목록에 2.17.2가 있다", for263.some((release) => release.version === "2.17.2"));
-  check("26.3의 권장 Skript는 2.17.2다", getRecommendedSkriptVersion("26.3") === "2.17.2", getRecommendedSkriptVersion("26.3"));
+  check(
+    "버전 선택 목록이 26 라인과 1.21.x 이하로 묶인다",
+    minecraftVersionGroups.length === 2 &&
+      minecraftVersionGroups[0].versions.includes("26.4") &&
+      minecraftVersionGroups[0].versions.includes("26.x") &&
+      !minecraftVersionGroups[1].versions.some((version) => version.startsWith("26.")),
+    minecraftVersionGroups.map((group) => `${group.label}:${group.versions.length}`).join(" / ")
+  );
+  check(
+    "26.4는 '최신', 26.x는 '라인 전체'로 표기된다",
+    minecraftVersionOptionLabel("26.4").includes("최신") &&
+      minecraftVersionOptionLabel("26.x").includes("라인 전체") &&
+      minecraftVersionOptionLabel("1.21.4") === "1.21.4",
+    `${minecraftVersionOptionLabel("26.4")} / ${minecraftVersionOptionLabel("26.x")}`
+  );
+  check(
+    "목록에 없는 26.5·26.10·26.x도 프로젝트 버전으로 받아들인다",
+    isSupportedMinecraftVersion("26.5") && isSupportedMinecraftVersion("26.10") && isSupportedMinecraftVersion("26.x")
+  );
+  check("목록에 없는 1.22.0은 받아들이지 않는다", !isSupportedMinecraftVersion("1.22.0"));
+
+  const for264 = getCompatibleSkriptReleases("26.4");
+  check("26.4에서 고를 수 있는 Skript 릴리스가 있다", for264.length > 0, String(for264.length));
+  check("26.4의 Skript 목록에 2.17.2가 있다", for264.some((release) => release.version === "2.17.2"));
+  check("26.4의 권장 Skript는 2.17.2다", getRecommendedSkriptVersion("26.4") === "2.17.2", getRecommendedSkriptVersion("26.4"));
   check(
     "26.2 · 26.1도 각각 호환 Skript가 있다",
     getCompatibleSkriptReleases("26.2").length > 0 && getCompatibleSkriptReleases("26.1").length > 0
+  );
+  check(
+    "26.3의 Skript 목록에 2.17.1 · 2.17.0도 있다",
+    ["2.17.1", "2.17.0"].every((version) =>
+      getCompatibleSkriptReleases("26.3").some((release) => release.version === version)
+    )
+  );
+  check(
+    "26.x(라인 전체)에서도 권장 Skript가 2.17.2다",
+    getRecommendedSkriptVersion("26.x") === "2.17.2" &&
+      getCompatibleSkriptReleases("26.x").length === 1,
+    `${getRecommendedSkriptVersion("26.x")} / ${getCompatibleSkriptReleases("26.x").length}개`
+  );
+  check(
+    "아직 나오지 않은 26.5 · 26.10에서도 최신 권장 Skript가 나온다",
+    getRecommendedSkriptVersion("26.5") === "2.17.2" && getRecommendedSkriptVersion("26.10") === "2.17.2"
+  );
+  check(
+    "26 라인을 지원하지 않는 옛 릴리스(2.15.4)는 26.5에 붙지 않는다",
+    !getCompatibleSkriptReleases("26.5").some((release) => release.version === "2.15.4")
   );
   check(
     "1.21.4 같은 예전 버전 호환도 그대로다",
     getCompatibleSkriptReleases("1.21.4").some((release) => release.version === "2.10.0")
   );
 
-  const env263 = createDefaultEnvironment("26.3");
-  check("26.3 환경을 만들면 Skript가 2.17.2로 맞춰진다", env263.skriptVersion === "2.17.2", env263.skriptVersion);
+  const env264 = createDefaultEnvironment("26.4");
+  check("26.4 환경을 만들면 Skript가 2.17.2로 맞춰진다", env264.skriptVersion === "2.17.2", env264.skriptVersion);
+  const envWildcard = createDefaultEnvironment("26.x");
+  check(
+    "26.x 환경은 표기를 그대로 두고 Skript만 최신으로 맞춘다",
+    envWildcard.minecraftVersion === "26.x" && envWildcard.skriptVersion === "2.17.2",
+    `${envWildcard.minecraftVersion} / ${envWildcard.skriptVersion}`
+  );
+  const envFuture = createDefaultEnvironment("26.7");
+  check(
+    "목록에 없는 26.7 환경도 그대로 만들어 준다",
+    envFuture.minecraftVersion === "26.7" && envFuture.skriptVersion === "2.17.2"
+  );
 
   const skbee = findAddonPackage("skbee");
   const tuske = findAddonPackage("tuske");
   check(
-    "26.3에서 SkBee가 호환으로 나온다 (범위 판정)",
-    skbee ? getAddonAvailability(skbee, "26.3", "2.17.2").compatible : false,
-    skbee ? getAddonAvailability(skbee, "26.3", "2.17.2").reasons.join(" / ") : "없음"
+    "26.4에서 SkBee가 호환으로 나온다 (범위 판정)",
+    skbee ? getAddonAvailability(skbee, "26.4", "2.17.2").compatible : false,
+    skbee ? getAddonAvailability(skbee, "26.4", "2.17.2").reasons.join(" / ") : "없음"
   );
-  check("26.3에서 TuSKe는 여전히 비호환이다", tuske ? !getAddonAvailability(tuske, "26.3", "2.17.2").compatible : false);
+  check("26.4에서 TuSKe는 여전히 비호환이다", tuske ? !getAddonAvailability(tuske, "26.4", "2.17.2").compatible : false);
   check(
-    "26.3에서 예전 addon 목록이 통째로 비지 않는다",
-    addonPackages.filter((addon) => getAddonAvailability(addon, "26.3", "2.17.2").compatible).length >= 3,
-    String(addonPackages.filter((addon) => getAddonAvailability(addon, "26.3", "2.17.2").compatible).length)
+    "26.4에서 예전 addon 목록이 통째로 비지 않는다",
+    addonPackages.filter((addon) => getAddonAvailability(addon, "26.4", "2.17.2").compatible).length >= 3,
+    String(addonPackages.filter((addon) => getAddonAvailability(addon, "26.4", "2.17.2").compatible).length)
   );
 
   check("범위 판정: min 포함", inVersionSpec("1.19.4", { min: "1.19.4", max: "26.2" }));
   check("범위 판정: max 미포함", !inVersionSpec("26.2", { min: "1.19.4", max: "26.2" }));
   check("범위 판정: min 미만은 거절", !inVersionSpec("1.21.4", { min: "1.21.5" }));
-  check("범위 문구에 '미만'이 들어간다", versionRangeLabel({ min: "1.19.4", max: "26.2" }).includes("미만"), versionRangeLabel({ min: "1.19.4", max: "26.2" }));
+  check(
+    "범위 판정: 26.x 라인 전체가 범위 안이면 참",
+    inVersionSpec("26.x", { min: "1.19.4", max: "27.0" })
+  );
+  check(
+    "범위 판정: 26.x는 26.4 미만 범위에 들지 않는다 (26.5까지 덮지 않도록)",
+    !inVersionSpec("26.x", { min: "1.19.4", max: "26.4" })
+  );
+  check("범위 판정: 26.x는 26.2 이상 범위에 들지 않는다", !inVersionSpec("26.x", { min: "26.2" }));
+  check("와일드카드 펼치기: 26.x → 26.0 ~ 26.9999", (() => {
+    const bounds = expandWildcardVersion("26.x");
+    return bounds?.low === "26.0" && bounds.high === "26.9999";
+  })());
+  check(
+    "범위 문구에 '미만'이 들어간다",
+    versionRangeLabel({ min: "1.19.4", max: "26.2" }).includes("미만"),
+    versionRangeLabel({ min: "1.19.4", max: "26.2" })
+  );
   check("비호환 이유에 지원 범위가 보인다", (() => {
     const gui = findAddonPackage("skript-gui");
     if (!gui) return false;
     const availability = getAddonAvailability(gui, "1.19.4", "2.10.2");
     return !availability.compatible && availability.reasons.join(" ").includes("미만");
   })());
+  check(
+    "인게임 지원 문구가 범위와 어긋나는 애드온이 없다",
+    (() => {
+      const bad = addonPackages.map(checkInGameVersionLabel).filter((result) => !result.ok);
+      bad.forEach((result) => console.log(`      ${result.reason}`));
+      return bad.length === 0;
+    })()
+  );
+  check(
+    "26 라인을 연 애드온의 인게임 문구에 '26.x 포함' 안내가 붙는다",
+    skbee ? inGameVersionLabel(skbee).includes("26.x 포함") : false,
+    skbee ? inGameVersionLabel(skbee) : ""
+  );
 }
 
 // ── 12. 기본 키워드 자동완성 (v2.6 피드백 2) ─────────────────────────────
@@ -1594,6 +1690,107 @@ section("20. Ctrl+I = 도구 팔레트");
   check("팔레트에 슬롯 격자가 있다", paletteSource.includes("tool-slot-grid"));
   check("팔레트에 실시간 미리보기가 있다", paletteSource.includes("tool-preview-code"));
   check("팔레트가 에디터 삽입을 부른다", paletteSource.includes("onInsert("));
+}
+
+// ── 21. 26.x 라인 전체 · 애드온 호환 (v2.7) ────────────────────────────
+section("21. Minecraft 26.x 전체 · 애드온 호환");
+{
+  const activeAddons = addonPackages.filter((addon) => addon.category !== "legacy");
+  const legacyAddons = addonPackages.filter((addon) => addon.category === "legacy");
+  const yearLine = ["26.1", "26.2", "26.3", "26.4", "26.x", "26.5", "26.10"];
+
+  check("활성 애드온이 10종 이상이다", activeAddons.length >= 10, String(activeAddons.length));
+  check("구형(legacy) 애드온도 그대로 남아 있다", legacyAddons.length >= 3, String(legacyAddons.length));
+
+  const blockedPerVersion: string[] = [];
+  for (const minecraft of yearLine) {
+    const skript = getRecommendedSkriptVersion(minecraft);
+    const blocked = activeAddons.filter((addon) => !getAddonAvailability(addon, minecraft, skript).compatible);
+    if (blocked.length > 0) {
+      blockedPerVersion.push(`${minecraft}: ${blocked.map((addon) => addon.name).join(", ")}`);
+    }
+  }
+  check(
+    `26.1 ~ 26.4 · 26.x · 26.5 · 26.10 에서 활성 애드온이 모두 호환된다`,
+    blockedPerVersion.length === 0,
+    blockedPerVersion.join(" | ")
+  );
+
+  for (const id of [
+    "skbee",
+    "skript-gui",
+    "skript-reflect",
+    "skript-yaml",
+    "skript-db",
+    "skript-placeholders",
+    "skript-packet",
+    "skript-advancements",
+    "skquery",
+    "disky"
+  ]) {
+    const addon = findAddonPackage(id);
+    check(`카탈로그에 ${id}가 있고 26.4에서 호환된다`, Boolean(addon) && addon ? getAddonAvailability(addon, "26.4", "2.17.2").compatible : false);
+  }
+
+  const legacyStillBlocked = legacyAddons.every((addon) =>
+    yearLine.every((minecraft) => !getAddonAvailability(addon, minecraft, getRecommendedSkriptVersion(minecraft)).compatible)
+  );
+  check("구형 애드온(TuSKe·Skellet·SkRayFall)은 26.x 어디에서도 호환되지 않는다", legacyStillBlocked);
+
+  const disky = findAddonPackage("disky");
+  check(
+    "DiSky는 연동 애드온이고 인게임 표기가 26 라인까지 열려 있다",
+    disky ? disky.category === "integration" && disky.inGameVersions.endsWith("+") : false,
+    disky ? disky.inGameVersions : "없음"
+  );
+  check(
+    "DiSky는 Skript 2.16.1 미만과는 호환되지 않는다고 알려 준다",
+    disky ? !getAddonAvailability(disky, "26.3", "2.15.0").compatible : false
+  );
+
+  const asOfOld = env("1.21.4", "2.10.0", ["skbee", "skript-gui", "skquery", "skript-yaml"]);
+  const moved = resolveEnvironmentOnMinecraftChange(asOfOld, "26.4");
+  check(
+    "1.21.4 프로젝트를 26.4로 바꿔도 활성 애드온은 그대로 남는다",
+    moved.dropped.length === 0 && moved.environment.addons.length === asOfOld.addons.length,
+    `${moved.environment.addons.join(", ")} / 제거: ${moved.dropped.map((addon) => addon.name).join(", ")}`
+  );
+  check("26.4로 바꾸면 Skript도 최신 권장으로 맞춰진다", moved.environment.skriptVersion === "2.17.2");
+
+  const withLegacy = env("1.21.1", "2.10.0", ["skrayfall", "skbee"]);
+  const toYearLine = resolveEnvironmentOnMinecraftChange(withLegacy, "26.x");
+  check(
+    "26.x로 바꾸면 구형 애드온만 제거된다",
+    toYearLine.environment.addons.join(",") === "skbee" && toYearLine.dropped.map((addon) => addon.id).join(",") === "skrayfall",
+    `${toYearLine.environment.addons.join(",")} / ${toYearLine.dropped.map((addon) => addon.id).join(",")}`
+  );
+
+  const added = toggleAddon(env("26.4", "2.17.2", []), "disky");
+  check("26.4 프로젝트에 DiSky를 추가할 수 있다", added.added && added.environment.addons.includes("disky"));
+  const blockedAdd = toggleAddon(env("26.4", "2.17.2", []), "tuske");
+  check("26.4 프로젝트에는 TuSKe를 추가할 수 없다", !blockedAdd.added && Boolean(blockedAdd.blockedReason));
+
+  const savedFuture = normalizeEnvironment({ minecraftVersion: "26.5", skriptVersion: "2.17.2", addons: ["skbee", "tuske"] });
+  check(
+    ".skripttool.json의 26.5 설정을 그대로 읽고 구형 애드온만 걸러 낸다",
+    savedFuture !== null && savedFuture.minecraftVersion === "26.5" && savedFuture.addons.join(",") === "skbee",
+    savedFuture ? `${savedFuture.minecraftVersion} / ${savedFuture.addons.join(",")}` : "null"
+  );
+  const savedWildcard = normalizeEnvironment({ minecraftVersion: "26.x", skriptVersion: "2.17.2", addons: [] });
+  check("26.x 표기도 저장값으로 그대로 읽는다", savedWildcard?.minecraftVersion === "26.x");
+  const savedUnknown = normalizeEnvironment({ minecraftVersion: "1.22.0", skriptVersion: "2.17.2", addons: [] });
+  check("목록에 없는 1.22.0은 환경으로 읽지 않는다", savedUnknown === null);
+
+  const dialogSource = fs.readFileSync(path.resolve(process.cwd(), "src/launcher/NewProjectDialog.tsx"), "utf8");
+  check("새 프로젝트 화면이 26 라인을 묶어서 보여 준다", dialogSource.includes("minecraftVersionGroups"));
+  check("새 프로젝트 화면이 26.x를 별도 문구로 표기한다", dialogSource.includes("minecraftVersionOptionLabel"));
+  const menuSource = fs.readFileSync(path.resolve(process.cwd(), "src/environment/EnvironmentMenu.tsx"), "utf8");
+  check("환경 메뉴도 같은 버전 목록을 쓴다", menuSource.includes("minecraftVersionGroups"));
+  const addonSource = fs.readFileSync(path.resolve(process.cwd(), "src/catalog/addons.ts"), "utf8");
+  check(
+    "활성 애드온의 MC 상한이 27.0(26.x 라인 전체)으로 열려 있다",
+    addonSource.includes("max: openYearLineMax") && !addonSource.includes('max: "26.4"')
+  );
 }
 
 console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);

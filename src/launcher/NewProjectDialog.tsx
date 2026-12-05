@@ -5,7 +5,8 @@ import {
   createDefaultEnvironment,
   getCompatibleSkriptReleases,
   listAddonAvailability,
-  minecraftVersions,
+  minecraftVersionGroups,
+  minecraftVersionOptionLabel,
   getRecommendedSkriptVersion,
   inGameVersionLabel,
   legacyAndLatestHint,
@@ -218,11 +219,14 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
                 <label className="field">
                   <span>Minecraft 버전</span>
                   <select value={environment.minecraftVersion} onChange={(event) => changeMinecraft(event.target.value)}>
-                    {minecraftVersions.map((version, index) => (
-                      <option key={version} value={version}>
-                        {version}
-                        {index === 0 ? " (최신)" : ""}
-                      </option>
+                    {minecraftVersionGroups.map((group) => (
+                      <optgroup key={group.label} label={group.label}>
+                        {group.versions.map((version) => (
+                          <option key={version} value={version}>
+                            {minecraftVersionOptionLabel(version)}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>

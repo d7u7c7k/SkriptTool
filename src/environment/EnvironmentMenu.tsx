@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   findAddonPackage,
   getCompatibleSkriptReleases,
-  minecraftVersions,
+  minecraftVersionGroups,
+  minecraftVersionOptionLabel,
   resolveEnvironmentOnMinecraftChange,
   resolveEnvironmentOnSkriptChange,
   type EnvironmentConfig
@@ -93,11 +94,14 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
           <label className="field">
             <span>Minecraft 버전</span>
             <select value={environment.minecraftVersion} onChange={(event) => changeMinecraft(event.target.value)}>
-              {minecraftVersions.map((version, index) => (
-                <option key={version} value={version}>
-                  {version}
-                  {index === 0 ? " (최신)" : ""}
-                </option>
+              {minecraftVersionGroups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.versions.map((version) => (
+                    <option key={version} value={version}>
+                      {minecraftVersionOptionLabel(version)}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>
