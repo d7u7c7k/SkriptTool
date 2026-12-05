@@ -50,6 +50,12 @@ export const addonPackages: AddonPackage[] = [
       "nametag of player"
     ],
     requires: ["Skript"],
+    notes: [
+      "플레이어 머리 위에 뜨는 글자는 TextDisplay(1.19.4+)와 스코어보드 팀의 이름표 가시성으로 그립니다. 그래서 1.19.4 이상 서버를 권장합니다.",
+      "이 문법은 서버의 plugins 폴더에 SkriptTool-NameTag.jar 가 있고 Skript 가 설치되어 있어야 동작합니다. (SkriptTool 확장 패널에서 추가해도 jar 는 따로 넣어야 합니다)",
+      "이름표 문구는 접두사 + 문구 + 접미사 순서로 합쳐집니다. 하나만 지우려면 그 자리에 빈 문자열 \"\" 을 넣으세요.",
+      "reset nametag of player 는 직접 정한 문구를 모두 지우고 원래 플레이어 이름으로 돌립니다. 숨긴 이름표도 다시 보입니다."
+    ],
     compatibility: {
       // 네임태그는 TextDisplay(1.19.4+)와 스코어보드 팀만 써서 1.19.4 이후 전부에서 동작합니다.
       minecraft: { min: "1.19.4", max: openYearLineMax },
@@ -64,6 +70,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.18.2 ~ 26.4+",
     category: "core",
     sample: "nbt of player / scoreboard / tablist / bossbar",
+    notes: [
+      "3.26.0 은 Minecraft 26.1 이상 전용입니다. 1.21.x 서버에서는 3.25.x 를 쓰세요.",
+      "NBT 를 직접 바꾸는 문법(set nbt of ...)은 되돌리기 어렵습니다. 서버를 백업한 뒤 시험하세요."
+    ],
     compatibility: {
       // 3.26.0은 26.1 이상 전용, 1.21.x 서버는 3.25.x를 씁니다. 카탈로그는 최신 버전 기준.
       minecraft: { min: "1.18.2", max: openYearLineMax },
@@ -78,6 +88,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.20.6 ~ 26.4+",
     category: "gui",
     sample: "create a gui / make gui slot ... with stone",
+    notes: [
+      "GUI 슬롯 번호는 0 부터 시작합니다(왼쪽 위 → 오른쪽). 3줄 GUI 는 27칸입니다.",
+      "클릭 처리는 on inventory click: 에서 GUI 이름으로 나눠야 합니다. cancel event 를 넣어 기본 이동을 막는 것이 안전합니다."
+    ],
     compatibility: {
       minecraft: { min: "1.20.6", max: openYearLineMax },
       skript: { min: "2.10.2" }
@@ -91,6 +105,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.19.4 ~ 26.4+",
     category: "integration",
     sample: "import org.bukkit.Bukkit / new java class ...",
+    notes: [
+      "자바 클래스·메서드 이름은 서버 버전마다 달라집니다. 서버를 올린 뒤에는 꼭 다시 시험하세요.",
+      "다른 확장이 이미 하는 일을 자바 호출로 다시 만들면 유지보수가 어려워집니다. 전용 애드온을 먼저 찾으세요."
+    ],
     compatibility: {
       minecraft: { min: "1.19.4", max: openYearLineMax },
       skript: { min: "2.7.3" }
@@ -105,6 +123,10 @@ export const addonPackages: AddonPackage[] = [
     supportsLegacyAndLatest: true,
     category: "data",
     sample: "set yaml value \"path\" of {_file} to 1",
+    notes: [
+      "YAML 파일 경로는 서버 폴더 기준입니다. 먼저 load yaml 로 불러와야 값을 읽고 쓸 수 있습니다.",
+      "파일에 반영하려면 저장 문법을 함께 써야 합니다. 저장하지 않으면 서버를 재시작할 때 값이 사라집니다."
+    ],
     compatibility: "all"
   },
   {
@@ -115,6 +137,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.21 ~ 26.4+",
     category: "data",
     sample: "execute query \"SELECT * FROM ...\"",
+    notes: [
+      "데이터베이스 접속 정보는 애드온 설정에서 먼저 만들어야 합니다.",
+      "2.0.0 은 Minecraft 1.21 이상 · Skript 2.14 이상이 필요합니다."
+    ],
     compatibility: {
       minecraft: { min: "1.21", max: openYearLineMax },
       skript: { min: "2.14.0" }
@@ -129,6 +155,10 @@ export const addonPackages: AddonPackage[] = [
     category: "integration",
     sample: "placeholder \"player_health\" from player",
     requires: ["PlaceholderAPI"],
+    notes: [
+      "PlaceholderAPI 플러그인이 함께 설치되어 있어야 합니다. 없으면 문법이 등록되지 않습니다.",
+      "문자열 안에서 쓸 때는 %%placeholder_...%% 처럼 두 번 감쌉니다."
+    ],
     compatibility: {
       minecraft: { min: "1.19.4", max: openYearLineMax },
       skript: { min: "2.10.2" }
@@ -143,6 +173,10 @@ export const addonPackages: AddonPackage[] = [
     category: "integration",
     sample: "send packet ... / packet of player",
     requires: ["ProtocolLib"],
+    notes: [
+      "ProtocolLib 플러그인이 함께 필요합니다.",
+      "패킷은 클라이언트 버전에 민감합니다. 서버와 클라이언트 버전이 다르면 다르게 보일 수 있습니다."
+    ],
     compatibility: {
       minecraft: { min: "1.20.4", max: openYearLineMax },
       skript: { min: "2.10.0" }
@@ -156,6 +190,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.20.6 ~ 26.4+",
     category: "integration",
     sample: "advancement \"story/root\" of player",
+    notes: [
+      "발전 과제 이름은 story/root 처럼 네임스페이스를 포함합니다.",
+      "서버에 없는 발전 과제를 지급하면 아무 일도 일어나지 않습니다. datapack 으로 먼저 만들어 두세요."
+    ],
     compatibility: {
       minecraft: { min: "1.20.6", max: openYearLineMax },
       skript: { min: "2.10.0" }
@@ -169,6 +207,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.21.5 ~ 26.4+",
     category: "integration",
     sample: "send message \"...\" to channel ... of {_bot}",
+    notes: [
+      "디스코드 봇 토큰이 필요합니다. 토큰은 스크립트에 그대로 적지 말고 별도 설정 파일에 두세요.",
+      "5.0.0-b1 은 Paper 1.21.5 이상 · Skript 2.16.1 이상에서 동작합니다."
+    ],
     compatibility: {
       minecraft: { min: "1.21.5", max: openYearLineMax },
       skript: { min: "2.16.1" }
@@ -182,6 +224,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.19.4 ~ 26.4+",
     category: "gui",
     sample: "open virtual chest / format slot",
+    notes: [
+      "고전 방식입니다. 새 프로젝트라면 skript-gui 를 먼저 고려하세요.",
+      "4.4.0 은 Skript 2.17.1 로 빌드되어 오래된 Skript 와 함께 쓰면 문법이 등록되지 않을 수 있습니다."
+    ],
     compatibility: {
       minecraft: { min: "1.19.4", max: openYearLineMax },
       skript: { min: "2.7.3" }
@@ -195,6 +241,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.19.4 ~ 1.21.1",
     category: "legacy",
     sample: "send title \"...\" with subtitle \"...\"",
+    notes: [
+      "구형 애드온입니다. Minecraft 1.21.2 부터는 호환이 아니라고 판정합니다.",
+      "타이틀은 최신 버전에서 Skript 기본 문법(send title)으로도 보낼 수 있습니다. 먼저 기본 문법을 확인하세요."
+    ],
     compatibility: {
       minecraft: { min: "1.19.4", max: "1.21.2" },
       skript: { min: "2.8.7", max: "2.12.1" }
@@ -208,6 +258,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.19.4 ~ 1.20.4",
     category: "legacy",
     sample: "create a hologram / custom entity",
+    notes: [
+      "구형 애드온입니다. Minecraft 1.20.5 부터는 호환이 아니라고 판정합니다.",
+      "홀로그램은 최신 버전에서 TextDisplay 로 대신 만드는 편이 안전합니다."
+    ],
     compatibility: {
       minecraft: { min: "1.19.4", max: "1.20.5" },
       skript: { min: "2.7.3", max: "2.9.0" }
@@ -221,6 +275,10 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.19.4",
     category: "legacy",
     sample: "create a custom inventory ...",
+    notes: [
+      "구형 애드온입니다. 최신 Skript 와 함께 쓰기 어렵습니다. 새 프로젝트에는 권하지 않습니다.",
+      "같은 기능을 skript-gui 로 대신 만드는 편이 좋습니다."
+    ],
     compatibility: {
       minecraft: { min: "1.19.4", max: "1.19.5" },
       skript: { min: "2.7.3", max: "2.8.0" }

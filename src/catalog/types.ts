@@ -64,6 +64,11 @@ export type AddonPackage = {
   examples?: string[];
   /** 이 애드온과 함께 설치해야 하는 플러그인 */
   requires?: string[];
+  /**
+   * 확장 패널의 "설명 더 보기"에 함께 보여 줄 주의사항.
+   * (에드온이 무엇으로 그려지는지, 몇 버전을 권장하는지, 꼭 같이 설치해야 하는 것)
+   */
+  notes?: string[];
 };
 
 /**

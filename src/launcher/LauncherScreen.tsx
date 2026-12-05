@@ -89,7 +89,7 @@ export function LauncherScreen({
               </span>
               <span className="launcher-action-text">
                 <strong>프로젝트 열기</strong>
-                <small>.skripttool.json이 있으면 저장된 버전·애드온을 그대로 불러옵니다</small>
+                <small>일반 스크립트 폴더 또는 서버 plugins 폴더 선택 가능 · 저장된 버전·애드온을 그대로 불러옵니다</small>
               </span>
               <ChevronRight size={16} className="launcher-action-arrow" />
             </button>

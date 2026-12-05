@@ -12,9 +12,20 @@ type TreeNodeDto =
   | { kind: "file"; name: string; path: string; relativePath: string }
   | { kind: "folder"; name: string; path: string; relativePath: string; children: TreeNodeDto[] };
 
+type WorkspaceLayoutDto = {
+  kind: "scripts" | "plugins" | "server";
+  openedPath: string;
+  scriptsRoot: string;
+  pluginsRoot: string | null;
+  serverDir: string | null;
+  note: string;
+};
+
 type WorkspaceSnapshotDto = {
   root: WorkspaceRootDto;
   tree: TreeNodeDto[];
+  /** 일반 폴더는 kind "scripts". 서버 plugins 폴더·서버 폴더를 고르면 plugins/Skript/scripts 매핑이 담깁니다. */
+  layout?: WorkspaceLayoutDto;
 };
 
 type OpenedProjectDto = WorkspaceSnapshotDto & {
@@ -114,10 +125,60 @@ type AppMenuActionDto =
   | "open-settings"
   | "check-updates";
 
+type PluginJarInfoDto = {
+  fileName: string;
+  path: string;
+  name: string;
+  version: string;
+  description: string;
+  main: string;
+  apiVersion: string;
+  depends: string[];
+  softDepends: string[];
+  syntaxes: string[];
+  skriptAddon: boolean;
+  error?: string;
+};
+
+type PluginScanResultDto = {
+  ok: boolean;
+  pluginsRoot: string | null;
+  items: PluginJarInfoDto[];
+  message: string;
+};
+
+type ServerRconInfoDto = {
+  found: boolean;
+  serverDir: string | null;
+  path?: string;
+  enableRcon?: boolean;
+  port?: number;
+  hasPassword?: boolean;
+  message: string;
+};
+
+type RconSettingsDto = {
+  ok: boolean;
+  host?: string;
+  port?: number;
+  hasPassword?: boolean;
+  encryptionAvailable?: boolean;
+  storage?: string;
+  message?: string;
+};
+
+type RconCommandDto = {
+  ok: boolean;
+  command: string;
+  response: string;
+  message?: string;
+  elapsedMs?: number;
+};
+
 type SkriptApi = {
   platform: string;
   openFolder: () => Promise<WorkspaceSnapshotDto | null>;
-  refreshFolder: (rootPath: string) => Promise<WorkspaceSnapshotDto>;
+  refreshFolder: (rootPath: string, openedPath?: string | null) => Promise<WorkspaceSnapshotDto>;
   readFile: (path: string) => Promise<string>;
   writeFile: (path: string, content: string) => Promise<void>;
   createFile: (rootPath: string, relativePath: string, content: string) => Promise<CreatedFileDto>;
@@ -141,6 +202,22 @@ type SkriptApi = {
     sync: (targetMcVersion: string | null) => Promise<McLibrarySyncResultDto>;
     pickPack: () => Promise<McLibrarySyncResultDto>;
     removeVersion: (versionKey: string) => Promise<McLibraryStatusDto>;
+  };
+  /** 서버 plugins 폴더의 .jar 목록 (plugins 폴더를 열었을 때만 값이 나옵니다) */
+  plugins?: {
+    scanAddons: (rootPath: string) => Promise<PluginScanResultDto>;
+  };
+  /** server.properties 의 RCON 상태 확인 */
+  server?: {
+    rconInfo: (rootPath: string) => Promise<ServerRconInfoDto>;
+  };
+  /** 에디터 리로드 → RCON sk reload. 비밀번호는 main 이 userData 에서 읽습니다. */
+  rcon?: {
+    status: (host: string, port: number) => Promise<RconSettingsDto>;
+    saveSettings: (host: string, port: number, password?: string | null) => Promise<RconSettingsDto>;
+    importFromServer: (rootPath: string, host: string, port: number) => Promise<RconSettingsDto>;
+    test: (host: string, port: number) => Promise<RconCommandDto>;
+    reload: (host: string, port: number, scriptPath: string | null) => Promise<RconCommandDto>;
   };
   /** 설치형 앱의 자동 업데이트 (electron-updater). 브라우저 모드에서는 undefined입니다. */
   updater?: {

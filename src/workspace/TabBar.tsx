@@ -1,5 +1,5 @@
-import { FileCode2, FilePlus2, Save, SaveAll, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { ChevronDown, FileCode2, FilePlus2, RefreshCw, Save, SaveAll, Settings2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { isTabDirty, type OpenTab } from "./types";
 
 type Props = {
@@ -11,14 +11,63 @@ type Props = {
   onSave: () => void;
   onSaveAs: () => void;
   canSave: boolean;
+  /** 🔄 리로드 — 현재 파일을 저장한 뒤 RCON `sk reload <파일>` */
+  onReload?: () => void;
+  /** 🔄 전체 리로드 — `sk reload all` */
+  onReloadAll?: () => void;
+  onOpenRconSettings?: () => void;
+  /** RCON 요청이 진행 중인지 */
+  reloading?: boolean;
+  /** 접속 주소 표시 (예: 127.0.0.1:25575) */
+  rconLabel?: string;
 };
 
-export function TabBar({ tabs, activePath, onActivate, onClose, onNewFile, onSave, onSaveAs, canSave }: Props) {
+export function TabBar({
+  tabs,
+  activePath,
+  onActivate,
+  onClose,
+  onNewFile,
+  onSave,
+  onSaveAs,
+  canSave,
+  onReload,
+  onReloadAll,
+  onOpenRconSettings,
+  reloading = false,
+  rconLabel
+}: Props) {
   const activeRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activePath]);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const reloadDisabled = !onReload || reloading || !canSave;
 
   return (
     <div className="tabbar">
@@ -67,6 +116,66 @@ export function TabBar({ tabs, activePath, onActivate, onClose, onNewFile, onSav
         <button className="icon-btn" title="다른 이름으로 저장 (Ctrl/Cmd+Shift+S)" onClick={onSaveAs} disabled={!canSave}>
           <SaveAll size={15} />
         </button>
+        {(onReload || onReloadAll) && (
+          <div className="reload-control" ref={menuRef}>
+            <button
+              className={`reload-btn ${reloading ? "busy" : ""}`}
+              onClick={onReload}
+              disabled={reloadDisabled}
+              title={
+                rconLabel
+                  ? `저장한 뒤 서버 RCON(${rconLabel})으로 sk reload 를 보냅니다`
+                  : "저장한 뒤 서버 RCON 으로 sk reload 를 보냅니다"
+              }
+            >
+              <RefreshCw size={14} className={reloading ? "spin" : undefined} />
+              <span>리로드</span>
+            </button>
+            <button
+              className="reload-caret"
+              onClick={() => setMenuOpen((value) => !value)}
+              title="리로드 옵션"
+              aria-label="리로드 옵션 열기"
+              aria-expanded={menuOpen}
+            >
+              <ChevronDown size={12} />
+            </button>
+            {menuOpen && (
+              <div className="reload-menu" role="menu">
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onReload?.();
+                  }}
+                  disabled={!onReload || reloading}
+                >
+                  <RefreshCw size={12} /> 이 파일 리로드 · <code>sk reload 파일명</code>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onReloadAll?.();
+                  }}
+                  disabled={!onReloadAll || reloading}
+                >
+                  <RefreshCw size={12} /> 전체 리로드 · <code>sk reload all</code>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenRconSettings?.();
+                  }}
+                  disabled={!onOpenRconSettings}
+                >
+                  <Settings2 size={12} /> RCON 설정…{rconLabel ? ` (${rconLabel})` : ""}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -134,6 +134,14 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 4. **SkriptTool NameTag (자체 지원)** — 플레이어 머리 위 이름표를 바꾸는 자체 지원 플러그인을 카탈로그에 넣고 `1.19.4 ~ 26.4+` 전체 호환으로 표시했습니다. `set nametag of/prefix/suffix`, `reset`, `hide`, `show`, `nametag of` 7개 문법의 스니펫·자동완성·진단 규칙을 제공하고, 도구 팔레트 **꾸미기** 탭에 **머리 위 이름표** 예시를 추가했습니다.
 5. **실제 서버용 Java 플러그인 소스** — `plugins/skripttool-nametag/`에 Paper + Skript 애드온 프로젝트(Gradle Kotlin DSL, `plugin.yml`, TextDisplay + 스코어보드 팀 매니저, Skript Effect/Expression 7종, README)를 넣었습니다. PC에서 `gradle build`로 `.jar`를 만들어 서버에 넣거나, 그 jar를 SkriptTool 커스텀 애드온으로 불러와 테스트할 수 있습니다.
 
+## v2.9 — 에드온 설명 · 서버 plugins 폴더 · RCON 리로드
+
+1. **확장 카드에 설명 붙임** — 확장 패널의 모든 카드에 **설명**(기본은 접힘)을 달았습니다. 펼치면 ① 기능 요약 문장 ② **대표 구문과 용도**(스니펫의 한 줄 요약 + 자세한 설명) ③ **주의사항**이 나옵니다. 주의사항은 카탈로그의 `notes`와 함께 설치해야 하는 플러그인, 구형 애드온 경고, 인게임 지원 범위를 함께 조합합니다. NameTag 카드는 *TextDisplay(1.19.4+) + 스코어보드 팀 기반*이라는 점과 jar를 서버에 넣어야 한다는 점을 알려 줍니다. 검색은 이 설명·주의사항 문구까지 찾습니다.
+2. **서버 `plugins` 폴더를 그대로 워크스페이스로** — `프로젝트 열기`/`새 프로젝트`에서 **일반 스크립트 폴더 또는 서버 plugins 폴더**를 고를 수 있습니다. 고른 폴더가 `plugins`(또는 그 안의 `Skript/scripts`, 서버 폴더)이면 `plugins/Skript/scripts`의 `.sk`를 스크립트 목록으로 읽고 편집·저장하며, `.skripttool.json`도 그 폴더에 둡니다. 이미 있는 `.sk`는 지우지 않고, `Skript/scripts`가 아직 없으면 첫 파일을 만들 때 경로를 만들어 줍니다. 일반 폴더는 예전과 100% 같게 동작합니다(레이아웃 `kind: "scripts"`).
+3. **plugins 폴더의 애드온 감지** — plugins 폴더를 열면 확장 패널에 **서버 plugins 폴더** 구역이 생깁니다. `jar 목록 읽기`는 jar를 풀지 않고 `plugin.yml`/`paper-plugin.yml`만 읽어 이름·버전·설명·`depend`·`skripttool-syntaxes`를 보여 주고, 하나씩 또는 **모두 가져오기**로 이 프로젝트의 커스텀 애드온으로 넣습니다(서버 설정은 바뀌지 않습니다).
+4. **🔄 리로드 → RCON `sk reload`** — 에디터 탭 바의 **리로드** 버튼이 미저장 변경을 먼저 저장한 뒤, **순수 Node `net` 기반 RCON 클라이언트**로 `sk reload <파일명>`(또는 옵션에서 `sk reload all`)을 보냅니다. 서버 콘솔 응답은 색상 코드를 지워 탭 바 아래 배너에 그대로 보여 주고, 실패하면 이유와 함께 설정을 열 수 있습니다.
+5. **RCON 설정 · 비밀번호 분리 보관** — 호스트(기본 `127.0.0.1`)·포트(기본 `25575`)·비밀번호 입력과 **연결 테스트**, 그리고 **server.properties 의 비밀번호 불러오기**를 제공합니다. 호스트·포트만 `.skripttool.json`에 저장하고, **비밀번호는 앱 userData의 `rcon-secrets.json`에 Electron `safeStorage`(OS 키체인)로 암호화**해 보관합니다(파일 권한 0600, Git에 남지 않음). 서버 `plugins` 폴더를 열었다면 상위 `server.properties`의 `enable-rcon`·`rcon.port`·`rcon.password` 상태를 읽어 켜는 방법을 안내합니다.
+
 ## 실행
 
 ```bash
@@ -158,6 +166,7 @@ npm run verify:completion
 ```
 
 프로젝트 버전/애드온에 따른 후보 필터링, 버전별 표기 선택, 파일·트리거 문맥 추출, 스니펫 탭스톱을 Monaco 없이 확인합니다.
+`dist-electron`의 RCON·서버 폴더 모듈도 함께 검사하므로, 이 명령은 먼저 `npm run build:electron`을 실행합니다.
 
 ## Windows 설치 파일
 
@@ -183,15 +192,20 @@ npm run dist
 
 ```
 electron/
-  main.cts                 창 생성, 프로젝트 생성/열기·설정 파일·파일 IPC, 경로 검증, mcLibrary IPC
+  main.cts                 창 생성, 프로젝트 생성/열기·설정 파일·파일 IPC, 경로 검증, mcLibrary/RCON IPC
   minecraftLibrary.cts     공용 마크 리소스 라이브러리(마크 경로 탐색·JAR/리소스팩 추출·캐시 관리)
+  mcServer.cts             plugins·서버 폴더 레이아웃 감지, server.properties 파싱, plugins .jar 스캔
+  rconProtocol.cts         RCON 패킷 인코딩·디코딩, sk reload 명령 생성 (순수 함수)
+  rcon.cts                 Node net 기반 RCON 클라이언트(인증·명령·응답 조각 수집)
+  rconSettings.cts         RCON 비밀번호 보관(userData + safeStorage, 0600)
   preload.cts              contextBridge로 skriptApi 노출
 src/
   launcher/                시작 화면과 새 프로젝트 모달
   project/                 .skripttool.json 직렬화·복구, 최근 프로젝트, 기본 스크립트 템플릿
-  addons/                  확장(애드온) 관리 패널
+  addons/                  확장(애드온) 관리 패널, 카드 설명 생성기(addonGuide)
+  rcon/                    리로드 결과 배너·RCON 설정 모달·결과 문구
   theme/                   CSS 변수 + Monaco 테마, 프리셋/커스텀, localStorage
-  workspace/               폴더 트리, 탭, Electron/브라우저/인메모리 파일 어댑터
+  workspace/               폴더 트리, 탭, Electron/브라우저/인메모리 파일 어댑터, 레이아웃 문구
   diagnostics/             정적 진단 규칙과 접이식 진단 바
   inspector/               트리거 파싱 · 실행 흐름 · 변수 요약
   editor/                  Monaco 에디터 래퍼(마커/테마 연동)
@@ -203,7 +217,7 @@ src/
 plugins/
   skripttool-nametag/      자체 지원 NameTag 플러그인 Java 소스(Gradle 빌드, README)
 scripts/
-  verify-completion.ts     자동완성·스니펫 검증 스크립트
+  verify-completion.ts     자동완성·스니펫·plugins 폴더·RCON 검증 스크립트
 ```
 
 ## 브라우저 모드

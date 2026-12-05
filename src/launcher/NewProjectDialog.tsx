@@ -15,6 +15,7 @@ import {
   type EnvironmentConfig
 } from "../catalog";
 import { newProjectMainScript } from "../project/template";
+import { PLUGINS_FOLDER_HINT, looksLikePluginsFolder } from "../workspace/layout";
 
 type Props = {
   open: boolean;
@@ -196,6 +197,16 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
                         선택한 폴더 아래에 <code>{trimmedName || "프로젝트"}</code> 폴더를 만들고{" "}
                         <code>main.sk</code>, <code>.skripttool.json</code>을 저장합니다.
                       </small>
+                      <small className="np-hint plugins">
+                        {PLUGINS_FOLDER_HINT} — 서버의 <code>plugins</code> 폴더를 고르면 하위 폴더를 만들지 않고{" "}
+                        <code>plugins/Skript/scripts</code> 의 .sk 를 그대로 엽니다.
+                      </small>
+                      {looksLikePluginsFolder(parentPath) && (
+                        <div className="np-notice">
+                          <strong>plugins 폴더</strong>로 보입니다. 이 폴더를 그대로 프로젝트로 쓰고, 스크립트는{" "}
+                          <code>Skript/scripts</code> 에 저장합니다. 이미 있는 .sk 는 지우지 않습니다.
+                        </div>
+                      )}
                       <small className="np-hint">
                         폴더 선택 창이 열리지 않으면{" "}
                         <button className="link-btn" type="button" onClick={() => setSkipLocation(true)}>

@@ -6,7 +6,9 @@ import {
   type FileNode,
   type FolderNode,
   type OpenTab,
+  type PluginScanResult,
   type SaveResult,
+  type ServerRconInfoResult,
   type TreeNode,
   type WorkspaceSnapshot,
   type WorkspaceState
@@ -233,7 +235,7 @@ export async function openProjectFolder(): Promise<OpenedProject | null> {
       return null;
     }
     return {
-      state: { kind: "electron", root: opened.root, tree: opened.tree },
+      state: { kind: "electron", root: opened.root, tree: opened.tree, layout: opened.layout },
       configText: opened.config
     };
   }
@@ -260,7 +262,7 @@ export async function openProjectAtPath(targetPath: string): Promise<OpenedProje
   requireApiMethod(api, "openProjectAt", "최근 프로젝트 열기");
   const opened = await api.openProjectAt(targetPath);
   return {
-    state: { kind: "electron", root: opened.root, tree: opened.tree },
+    state: { kind: "electron", root: opened.root, tree: opened.tree, layout: opened.layout },
     configText: opened.config
   };
 }
@@ -279,15 +281,15 @@ export async function createProjectOnDisk(
   requireApiMethod(api, "createProject", "새 프로젝트 만들기");
   const created = await api.createProject(parentPath, folderName, configText, mainContent);
   return {
-    state: { kind: "electron", root: created.root, tree: created.tree },
+    state: { kind: "electron", root: created.root, tree: created.tree, layout: created.layout },
     configText
   };
 }
 
 export async function refreshWorkspace(workspace: WorkspaceState): Promise<WorkspaceState> {
   if (workspace.kind === "electron" && window.skriptApi) {
-    const snapshot = await window.skriptApi.refreshFolder(workspace.root.path);
-    return { ...snapshot, kind: "electron" };
+    const snapshot = await window.skriptApi.refreshFolder(workspace.root.path, workspace.layout?.openedPath ?? null);
+    return { ...snapshot, kind: "electron", layout: snapshot.layout ?? workspace.layout };
   }
   if (workspace.kind === "browser") {
     if (!browserRootHandle) {
@@ -442,4 +444,39 @@ export async function saveWorkspaceFileAs(
   const relativePath = `exports/${suggestedName.endsWith(".sk") ? suggestedName : `${suggestedName}.sk`}`;
   memoryProject.files.set(relativePath, content);
   return { path: memoryPath(relativePath), name: relativePath.split("/").pop() ?? suggestedName, relativePath };
+}
+
+/* ------------------- 서버 plugins 폴더 · server.properties ------------------- */
+
+/**
+ * 워크스페이스가 서버 plugins 폴더(또는 서버 폴더)를 가리킬 때 그 plugins 폴더의 .jar 목록을 읽습니다.
+ * 일반 폴더·브라우저 모드에서는 데스크톱 기능이 없으므로 안내 문구만 돌려줍니다.
+ */
+export async function scanWorkspacePlugins(workspace: WorkspaceState): Promise<PluginScanResult> {
+  const api = window.skriptApi;
+  if (!api?.plugins || workspace.kind !== "electron") {
+    return {
+      ok: false,
+      pluginsRoot: null,
+      items: [],
+      message: "plugins 폴더의 jar 읽기는 데스크톱 앱에서 plugins 폴더를 열었을 때만 됩니다."
+    };
+  }
+  if (typeof api.plugins.scanAddons !== "function") {
+    throw new Error("plugins 폴더 애드온 감지 기능을 이 빌드에서 찾지 못했습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.");
+  }
+  return api.plugins.scanAddons(workspace.root.path);
+}
+
+/** 워크스페이스에 딸린 server.properties 의 RCON 설정 상태를 읽습니다. */
+export async function readWorkspaceRconInfo(workspace: WorkspaceState | null): Promise<ServerRconInfoResult> {
+  const api = window.skriptApi;
+  if (!api?.server || !workspace || workspace.kind !== "electron") {
+    return {
+      found: false,
+      serverDir: null,
+      message: "server.properties 확인은 데스크톱 앱에서 서버 plugins 폴더를 열었을 때 자동으로 됩니다."
+    };
+  }
+  return api.server.rconInfo(workspace.root.path);
 }

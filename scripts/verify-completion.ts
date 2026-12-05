@@ -116,10 +116,20 @@ import {
 import { normalizeEnvironment } from "../src/environment/normalize";
 import {
   buildProjectConfig,
+  defaultRconConfig,
   environmentOf,
   parseProjectConfig,
   serializeProjectConfig
 } from "../src/project/config";
+import { addonGuideMatches, buildAddonGuide } from "../src/addons/addonGuide";
+import {
+  describeReloadOutcome,
+  rconEndpointLabel,
+  reloadScopeLabel,
+  reloadStatusLine,
+  responseLooksLikeError,
+  serverPropertiesGuide
+} from "../src/rcon/reload";
 import { strToU8, zipSync } from "fflate";
 import { analyzeDiagnostics } from "../src/diagnostics/analyze";
 import { keywordSpecs } from "../src/editor/completion/keywords";
@@ -152,6 +162,7 @@ import {
 } from "../src/workspace/drafts";
 import { SnippetParser, Text, type Marker } from "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetParser";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const MAIN = `options:
@@ -2168,7 +2179,595 @@ section("23. SkriptTool NameTag 자체 지원 애드온");
   check("config.yml 리소스가 있다", readPluginFile("src/main/resources/config.yml").includes("update-interval-ticks"));
 }
 
-console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
-if (failures > 0) {
-  process.exitCode = 1;
+
+async function runServerVerification() {
+// ── 24. 서버 plugins 폴더 워크스페이스 (v2.9 피드백 2) ────────────────────
+section("24. 서버 plugins 폴더 워크스페이스");
+{
+  const { createRequire } = require("node:module") as typeof import("node:module");
+  const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+
+  type LayoutDto = {
+    kind: "scripts" | "plugins" | "server";
+    openedPath: string;
+    scriptsRoot: string;
+    pluginsRoot: string | null;
+    serverDir: string | null;
+    note: string;
+    serverPropertiesPath: string | null;
+  };
+  type PluginJarDto = {
+    fileName: string;
+    path: string;
+    name: string;
+    version: string;
+    description: string;
+    main: string;
+    apiVersion: string;
+    depends: string[];
+    softDepends: string[];
+    syntaxes: string[];
+    skriptAddon: boolean;
+    error?: string;
+  };
+  type RconInfoDto = {
+    path: string;
+    enableRcon: boolean;
+    port: number;
+    hasPassword: boolean;
+    hasPortKey: boolean;
+  };
+  type McServerModule = {
+    detectScriptsLayout: (target: string) => Promise<LayoutDto>;
+    parseServerProperties: (text: string) => Record<string, string>;
+    rconInfoFromProperties: (text: string, filePath?: string) => RconInfoDto;
+    scanPluginJars: (pluginsRoot: string) => Promise<PluginJarDto[]>;
+    readServerProperties: (
+      serverDir: string | null
+    ) => Promise<{ path: string; text: string; info: RconInfoDto } | null>;
+    readServerPropertiesPassword: (serverDir: string | null) => Promise<string | null>;
+  };
+
+  const mcServerPath = path.resolve(process.cwd(), "dist-electron/mcServer.cjs");
+  check("dist-electron/mcServer.cjs 가 빌드되어 있다", fs.existsSync(mcServerPath), mcServerPath);
+  const mcServer = requireFromRoot(mcServerPath) as McServerModule;
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "skripttool-plugins-"));
+  const writeText = (target: string, content: string) => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, "utf8");
+  };
+
+  // 24-1 plugins 폴더 감지 — Skript/scripts 를 스크립트 루트로 매핑
+  const serverDir = path.join(tempRoot, "server");
+  const pluginsDir = path.join(serverDir, "plugins");
+  writeText(path.join(pluginsDir, "Skript", "scripts", "shop.sk"), "on join:\n  send \"hi\" to player\n");
+  writeText(path.join(serverDir, "server.properties"), "enable-rcon=true\nrcon.port=25576\nrcon.password=s3cret\n");
+
+  const pluginsLayout = await mcServer.detectScriptsLayout(pluginsDir);
+  check("plugins 폴더를 고르면 kind 가 plugins 다", pluginsLayout.kind === "plugins", pluginsLayout.kind);
+  check(
+    "scripts 루트가 plugins/Skript/scripts 다",
+    pluginsLayout.scriptsRoot === path.join(pluginsDir, "Skript", "scripts"),
+    pluginsLayout.scriptsRoot
+  );
+  check("plugins 루트를 함께 돌려준다", pluginsLayout.pluginsRoot === pluginsDir, String(pluginsLayout.pluginsRoot));
+  check("고른 폴더(openedPath)를 기억한다", pluginsLayout.openedPath === pluginsDir);
+  check("상위 서버 폴더의 server.properties 를 찾는다", pluginsLayout.serverDir === serverDir, String(pluginsLayout.serverDir));
+  check("안내 문구가 Skript/scripts 를 말한다", pluginsLayout.note.includes("Skript/scripts"), pluginsLayout.note);
+  check(
+    "매핑된 scripts 루트에 실제 .sk 가 있다",
+    fs.existsSync(path.join(pluginsLayout.scriptsRoot, "shop.sk"))
+  );
+
+  // 24-2 Skript 폴더 / scripts 폴더 / 서버 폴더
+  const skriptFolderLayout = await mcServer.detectScriptsLayout(path.join(pluginsDir, "Skript"));
+  check(
+    "Skript 폴더를 고르면 scripts 폴더를 스크립트 루트로 쓴다",
+    skriptFolderLayout.kind === "plugins" &&
+      skriptFolderLayout.scriptsRoot === path.join(pluginsDir, "Skript", "scripts")
+  );
+  const scriptsFolderLayout = await mcServer.detectScriptsLayout(path.join(pluginsDir, "Skript", "scripts"));
+  check(
+    "Skript/scripts 폴더를 고르면 plugins 루트까지 거슬러 찾는다",
+    scriptsFolderLayout.kind === "plugins" && scriptsFolderLayout.pluginsRoot === pluginsDir,
+    String(scriptsFolderLayout.pluginsRoot)
+  );
+  const serverFolderLayout = await mcServer.detectScriptsLayout(serverDir);
+  check(
+    "서버 폴더(server.properties + plugins)를 고르면 plugins/Skript/scripts 로 매핑한다",
+    serverFolderLayout.kind === "server" &&
+      serverFolderLayout.scriptsRoot === path.join(pluginsDir, "Skript", "scripts") &&
+      serverFolderLayout.pluginsRoot === pluginsDir,
+    `${serverFolderLayout.kind} · ${serverFolderLayout.scriptsRoot}`
+  );
+
+  // 24-3 일반 폴더는 예전과 똑같이
+  const plainDir = path.join(tempRoot, "plain-project");
+  writeText(path.join(plainDir, "main.sk"), "on join:\n  send \"hello\"\n");
+  const plainLayout = await mcServer.detectScriptsLayout(plainDir);
+  check("일반 폴더는 kind scripts 다", plainLayout.kind === "scripts", plainLayout.kind);
+  check("일반 폴더는 scriptsRoot 가 고른 폴더 그대로다", plainLayout.scriptsRoot === plainDir, plainLayout.scriptsRoot);
+  check("일반 폴더에는 pluginsRoot 가 없다", plainLayout.pluginsRoot === null);
+  const nestedDir = path.join(tempRoot, "custom-folder");
+  writeText(path.join(nestedDir, "Skript", "scripts", "a.sk"), "# a\n");
+  const nestedLayout = await mcServer.detectScriptsLayout(nestedDir);
+  check(
+    "이름이 달라도 안에 Skript/scripts 가 있으면 plugins 로 본다",
+    nestedLayout.kind === "plugins" && nestedLayout.scriptsRoot === path.join(nestedDir, "Skript", "scripts"),
+    `${nestedLayout.kind} · ${nestedLayout.scriptsRoot}`
+  );
+
+  // 24-4 server.properties 파싱
+  const propertiesText = [
+    "#Minecraft server properties",
+    "#Fri Dec 05 12:00:00 KST 2026",
+    "enable-rcon=false",
+    "rcon.port=25575",
+    "motd=Hello\\: World",
+    "level-name=world",
+    "rcon.password=",
+    ""
+  ].join("\n");
+  const parsedProperties = mcServer.parseServerProperties(propertiesText);
+  check("주석 줄은 건너뛴다", !("#Minecraft" in parsedProperties));
+  check("키=값을 읽는다", parsedProperties["level-name"] === "world");
+  check("이스케이프된 콜론을 되살린다", parsedProperties["motd"] === "Hello: World", parsedProperties["motd"]);
+  check("빈 값도 키를 남긴다", parsedProperties["rcon.password"] === "");
+
+  const disabledInfo = mcServer.rconInfoFromProperties(propertiesText, "server.properties");
+  check("enable-rcon=false 를 꺼짐으로 읽는다", disabledInfo.enableRcon === false);
+  check("rcon.port 를 숫자로 읽는다", disabledInfo.port === 25575, String(disabledInfo.port));
+  check("비밀번호가 비면 hasPassword=false 다", disabledInfo.hasPassword === false);
+  const enabledInfo = mcServer.rconInfoFromProperties(
+    "enable-rcon=true\nrcon.port=25576\nrcon.password=s3cret\n",
+    "server.properties"
+  );
+  check("켜진 서버의 포트·비밀번호를 읽는다", enabledInfo.enableRcon && enabledInfo.port === 25576 && enabledInfo.hasPassword);
+  check("rcon.port 가 없으면 25575 로 본다", mcServer.rconInfoFromProperties("enable-rcon=true\n").port === 25575);
+
+  const readProperties = await mcServer.readServerProperties(serverDir);
+  check("서버 폴더에서 server.properties 를 읽는다", readProperties !== null && readProperties.info.port === 25576);
+  check(
+    "rcon.password 값을 따로 꺼낼 수 있다 (설정 화면 '불러오기')",
+    (await mcServer.readServerPropertiesPassword(serverDir)) === "s3cret"
+  );
+  check("서버 폴더가 없으면 null 을 돌려준다", (await mcServer.readServerProperties(null)) === null);
+
+  // 24-5 plugins 폴더의 .jar 스캔 (plugin.yml 파싱)
+  const pluginYml = [
+    "name: TestSkriptAddon",
+    "version: 2.1.0",
+    "main: com.example.TestSkriptAddon",
+    "api-version: '1.19'",
+    "description: 테스트용 Skript 확장",
+    "depend:",
+    "  - Skript",
+    "skripttool-syntaxes:",
+    "  - set test thing of %player% to %string%",
+    "  - reset test thing of %player%"
+  ].join("\n");
+  fs.writeFileSync(
+    path.join(pluginsDir, "TestSkriptAddon-2.1.0.jar"),
+    Buffer.from(zipSync({ "plugin.yml": strToU8(pluginYml), "com/example/Test.class": new Uint8Array([1, 2, 3]) }))
+  );
+  fs.writeFileSync(path.join(pluginsDir, "Broken-1.0.jar"), Buffer.from(zipSync({ "readme.txt": strToU8("no plugin.yml") })));
+  fs.writeFileSync(path.join(pluginsDir, "notes.txt"), "not a jar");
+
+  const scanned = await mcServer.scanPluginJars(pluginsDir);
+  check(".jar 만 읽는다 (다른 파일은 목록에 없다)", scanned.every((item) => item.fileName.endsWith(".jar")), scanned.map((item) => item.fileName).join(", "));
+  check("plugins 폴더의 jar 2개를 모두 남긴다", scanned.length === 2, String(scanned.length));
+  const skriptJar = scanned.find((item) => item.fileName === "TestSkriptAddon-2.1.0.jar");
+  check("plugin.yml 에서 이름을 읽는다", skriptJar?.name === "TestSkriptAddon", skriptJar?.name);
+  check("plugin.yml 에서 버전을 읽는다", skriptJar?.version === "2.1.0", skriptJar?.version);
+  check("plugin.yml 에서 설명을 읽는다", skriptJar?.description === "테스트용 Skript 확장", skriptJar?.description);
+  check("depend 의 Skript 를 읽어 Skript 확장으로 표시한다", Boolean(skriptJar?.depends.includes("Skript")) && skriptJar?.skriptAddon === true);
+  check("skripttool-syntaxes 를 지원 구문으로 읽는다", skriptJar?.syntaxes.length === 2, String(skriptJar?.syntaxes.length));
+  const brokenJar = scanned.find((item) => item.fileName === "Broken-1.0.jar");
+  check(
+    "plugin.yml 이 없는 jar 도 목록에 남기고 이유를 적는다",
+    Boolean(brokenJar?.error && brokenJar.error.includes("plugin.yml")),
+    brokenJar?.error
+  );
+  check("jar 를 읽지 못해도 예외로 멈추지 않는다", scanned.length === 2);
+
+  // 24-6 렌더러 연결 (파일 수준)
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const mainSource = readSource("electron/main.cts");
+  const preloadSource = readSource("electron/preload.cts");
+  const typingsSource = readSource("src/vite-env.d.ts");
+  const newProjectSource = readSource("src/launcher/NewProjectDialog.tsx");
+  const fileTreeSource = readSource("src/workspace/FileTree.tsx");
+  const addonManagerSource = readSource("src/addons/AddonManager.tsx");
+  const launcherSource = readSource("src/launcher/LauncherScreen.tsx");
+  const fileSystemSource = readSource("src/workspace/fileSystem.ts");
+  const styleSource = readSource("src/styles.css");
+
+  check("main 이 폴더를 열 때 레이아웃을 감지한다", mainSource.includes("detectScriptsLayout") && mainSource.includes("openWorkspaceAt"));
+  check("스냅샷에 layout 을 담아 보낸다", mainSource.includes("layout: toLayoutDto(layout)"));
+  check("새 프로젝트도 plugins 폴더를 그대로 프로젝트로 쓴다", mainSource.includes('layout.kind !== "scripts"'));
+  check("plugins jar 스캔 IPC 가 있다", mainSource.includes('"plugins:scanAddons"'));
+  check("server.properties IPC 가 있다", mainSource.includes('"server:rconInfo"'));
+  check("preload 가 plugins.scanAddons 를 노출한다", preloadSource.includes("scanAddons"));
+  check("preload 가 server.rconInfo 를 노출한다", preloadSource.includes("rconInfo"));
+  check("vite-env 에 WorkspaceLayoutDto 가 있다", typingsSource.includes("WorkspaceLayoutDto"));
+  check(
+    "새 프로젝트 창이 '일반 스크립트 폴더 또는 서버 plugins 폴더 선택 가능'을 안내한다",
+    newProjectSource.includes("PLUGINS_FOLDER_HINT") && newProjectSource.includes("plugins/Skript/scripts")
+  );
+  check("plugins 폴더를 고르면 안내 상자가 뜬다", newProjectSource.includes("looksLikePluginsFolder"));
+  check("사이드바가 레이아웃 배지를 보여 준다", fileTreeSource.includes("layoutBadge") && fileTreeSource.includes("tree-layout"));
+  check("런처의 프로젝트 열기가 plugins 폴더 선택 가능을 알린다", launcherSource.includes("plugins 폴더 선택 가능"));
+  check(
+    "확장 패널이 plugins 폴더 jar 를 가져온다",
+    addonManagerSource.includes("scanWorkspacePlugins") && addonManagerSource.includes("plugin-scan")
+  );
+  check("폴더 열기가 레이아웃을 상태로 넘긴다", fileSystemSource.includes("layout: opened.layout"));
+  check("새 UI 스타일이 있다", [".tree-layout", ".plugin-scan", ".plugin-scan-list"].every((selector) => styleSource.includes(selector)));
 }
+
+// ── 25. RCON 패킷 프로토콜 · 비밀번호 보관 (v2.9 피드백 3) ─────────────────
+section("25. RCON 패킷 프로토콜 · 비밀번호 보관");
+{
+  const { createRequire } = require("node:module") as typeof import("node:module");
+  const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+
+  type PacketDto = { id: number; type: number; body: string; length: number; bytes: number };
+  type ProtocolModule = {
+    RCON_TYPE_RESPONSE: number;
+    RCON_TYPE_COMMAND: number;
+    RCON_TYPE_AUTH: number;
+    encodeRconPacket: (id: number, type: number, body: string) => Buffer;
+    decodeRconPacket: (buffer: Buffer) => PacketDto | null;
+    takeRconPackets: (buffer: Buffer) => { packets: PacketDto[]; rest: Buffer };
+    isAuthSuccess: (packet: PacketDto, requestId: number) => boolean;
+    isAuthFailure: (packet: PacketDto) => boolean;
+    scriptNameForReload: (relativePath: string | null | undefined) => string | null;
+    buildReloadCommand: (target: string | null | undefined) => string;
+    formatRconResponse: (text: string, maxLines?: number, maxChars?: number) => string;
+    sanitizeRconEndpoint: (host: unknown, port: unknown) => { ok: true; host: string; port: number } | { ok: false; message: string };
+  };
+
+  const protocolPath = path.resolve(process.cwd(), "dist-electron/rconProtocol.cjs");
+  check("dist-electron/rconProtocol.cjs 가 빌드되어 있다", fs.existsSync(protocolPath), protocolPath);
+  const protocol = requireFromRoot(protocolPath) as ProtocolModule;
+
+  // 25-1 인코딩 (길이·id·type·본문·NUL 두 개)
+  const authPacket = protocol.encodeRconPacket(7, protocol.RCON_TYPE_AUTH, "hunter2");
+  check("인증 패킷 type 은 3 이다", protocol.RCON_TYPE_AUTH === 3);
+  check("길이 필드 = 본문 + 10", authPacket.readInt32LE(0) === 17, String(authPacket.readInt32LE(0)));
+  check("전체 바이트 = 길이 + 4", authPacket.length === 21, String(authPacket.length));
+  check("id 와 type 을 리틀엔디언으로 쓴다", authPacket.readInt32LE(4) === 7 && authPacket.readInt32LE(8) === 3);
+  check("본문을 UTF-8 로 쓴다", authPacket.subarray(12, 19).toString("utf8") === "hunter2");
+  check("본문 뒤에 NUL 두 개가 붙는다", authPacket[19] === 0 && authPacket[20] === 0);
+
+  const koreanPacket = protocol.encodeRconPacket(2, protocol.RCON_TYPE_COMMAND, "스크립트");
+  const koreanBytes = Buffer.byteLength("스크립트", "utf8");
+  check(
+    "한글 본문도 바이트 수로 길이를 계산한다",
+    koreanPacket.readInt32LE(0) === koreanBytes + 10,
+    `${koreanPacket.readInt32LE(0)} vs ${koreanBytes + 10}`
+  );
+  check("한글 본문을 그대로 되읽는다", protocol.decodeRconPacket(koreanPacket)?.body === "스크립트");
+
+  // 25-2 디코딩 (독립적으로 만든 바이트를 읽는지)
+  const fixture = Buffer.alloc(4 + 4 + 4 + 5 + 2);
+  fixture.writeInt32LE(15, 0);
+  fixture.writeInt32LE(42, 4);
+  fixture.writeInt32LE(protocol.RCON_TYPE_RESPONSE, 8);
+  fixture.write("Hello", 12, "utf8");
+  fixture.writeUInt8(0, 17);
+  fixture.writeUInt8(0, 18);
+  const decodedFixture = protocol.decodeRconPacket(fixture);
+  check(
+    "직접 만든 바이트를 디코딩한다",
+    decodedFixture?.id === 42 && decodedFixture.type === 0 && decodedFixture.body === "Hello",
+    JSON.stringify(decodedFixture)
+  );
+  check("응답 type 은 0 이다", protocol.RCON_TYPE_RESPONSE === 0);
+  check("잘린 패킷은 null 을 돌려준다", protocol.decodeRconPacket(fixture.subarray(0, fixture.length - 1)) === null);
+  check("4바이트보다 짧으면 null 이다", protocol.decodeRconPacket(Buffer.alloc(3)) === null);
+  const roundTrip = protocol.decodeRconPacket(authPacket);
+  check("인코딩 → 디코딩 왕복이 같다", roundTrip?.body === "hunter2" && roundTrip?.id === 7 && roundTrip?.bytes === 21);
+
+  // 25-3 스트림 조각 모으기 (응답이 나뉘어 올 때)
+  const first = protocol.encodeRconPacket(9, 0, "line1");
+  const second = protocol.encodeRconPacket(9, 0, "line2");
+  const third = protocol.encodeRconPacket(9, 0, "line3");
+  const stream = Buffer.concat([first, second, third.subarray(0, 5)]);
+  const taken = protocol.takeRconPackets(stream);
+  check("완성된 패킷을 모두 꺼낸다", taken.packets.length === 2, String(taken.packets.length));
+  check("본문을 차례로 이어 붙일 수 있다", taken.packets.map((packet) => packet.body).join("|") === "line1|line2");
+  check("남은 조각을 돌려준다", taken.rest.length === 5, String(taken.rest.length));
+  const joined = protocol.takeRconPackets(Buffer.concat([taken.rest, third.subarray(5)]));
+  check("남은 조각에 이어 붙이면 마지막 패킷도 읽힌다", joined.packets[0]?.body === "line3");
+
+  // 25-4 인증 결과 판별
+  const authOkPacket = protocol.decodeRconPacket(protocol.encodeRconPacket(1, 2, ""))!;
+  const authFailPacket = protocol.decodeRconPacket(protocol.encodeRconPacket(-1, 2, ""))!;
+  check("id 가 같고 type 2 면 인증 성공", protocol.isAuthSuccess(authOkPacket, 1) === true);
+  check("id 가 -1 이면 인증 실패", protocol.isAuthFailure(authFailPacket) === true);
+  check("다른 id 의 type 2 는 성공으로 보지 않는다", protocol.isAuthSuccess(authOkPacket, 5) === false);
+
+  // 25-5 sk reload 명령 만들기
+  check("파일 이름으로 sk reload 를 만든다", protocol.buildReloadCommand("shop.sk") === "sk reload shop", protocol.buildReloadCommand("shop.sk"));
+  check("하위 폴더 파일은 파일 이름만 쓴다", protocol.buildReloadCommand("gui/shop.sk") === "sk reload shop");
+  check("대상이 없으면 전체 리로드", protocol.buildReloadCommand(null) === "sk reload all");
+  check(
+    "공백이 있는 이름은 따옴표로 감싼다",
+    protocol.buildReloadCommand("my script.sk") === 'sk reload "my script"',
+    protocol.buildReloadCommand("my script.sk")
+  );
+  check("확장자를 뗀 이름을 돌려준다", protocol.scriptNameForReload("a/b/c.sk") === "c");
+  check("빈 이름은 null 이다", protocol.scriptNameForReload("   ") === null);
+
+  // 25-6 주소 검증 · 응답 정리
+  const endpoint = protocol.sanitizeRconEndpoint(" 127.0.0.1 ", "25575");
+  check("호스트·포트를 정리한다", endpoint.ok && endpoint.port === 25575);
+  check("포트 범위를 벗어나면 거절한다", protocol.sanitizeRconEndpoint("127.0.0.1", 70000).ok === false);
+  check("빈 호스트를 거절한다", protocol.sanitizeRconEndpoint("", 25575).ok === false);
+  check(
+    "색상 코드를 지운다",
+    protocol.formatRconResponse("\u00a7a[Skript] \u00a7fReloaded shop.sk") === "[Skript] Reloaded shop.sk",
+    protocol.formatRconResponse("\u00a7a[Skript] \u00a7fReloaded shop.sk")
+  );
+  check(
+    "응답 줄 수를 제한한다",
+    protocol.formatRconResponse("1\n2\n3\n4\n5", 3).split("\n").length === 3
+  );
+
+  // 25-7 소켓 구현 · 비밀번호 보관 점검 (파일 수준)
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const rconSource = readSource("electron/rcon.cts");
+  const protocolSource = readSource("electron/rconProtocol.cts");
+  const settingsSource = readSource("electron/rconSettings.cts");
+  const mainSource = readSource("electron/main.cts");
+  const preloadSource = readSource("electron/preload.cts");
+  const appSource = readSource("src/App.tsx");
+
+  check("RCON 클라이언트가 Node net 을 쓴다", rconSource.includes('from "node:net"') && rconSource.includes("net.createConnection"));
+  check(
+    "외부 npm 패키지 없이 구현했다 (node:·상대 경로만 import)",
+    [rconSource, protocolSource].every(
+      (text) => (text.match(/from\s+"[^"]+"/g) ?? []).every((item) => /from\s+"(node:|\.)/.test(item))
+    ),
+    (rconSource.match(/from\s+"[^"]+"/g) ?? []).join(" ")
+  );
+  check("인증·명령 패킷 type 을 protocol 에서 가져다 쓴다", rconSource.includes("RCON_TYPE_AUTH") && rconSource.includes("RCON_TYPE_COMMAND"));
+  check("비밀번호를 safeStorage 로 암호화한다", settingsSource.includes("safeStorage.encryptString") && settingsSource.includes("safeStorage.decryptString"));
+  check("비밀번호 파일을 userData 에 둔다", settingsSource.includes('app.getPath("userData")') && settingsSource.includes("rcon-secrets.json"));
+  check("비밀번호 파일 권한을 0600 으로 만든다", settingsSource.includes("0o600") && settingsSource.includes("chmod"));
+  check(
+    "리로드·테스트·저장 IPC 가 있다",
+    ['"rcon:reload"', '"rcon:test"', '"rcon:saveSettings"', '"rcon:importFromServer"'].every((channel) =>
+      mainSource.includes(channel)
+    )
+  );
+  check("preload 가 rcon.reload 를 노출한다", preloadSource.includes("reload: (host: string, port: number, scriptPath: string | null)"));
+  check("App 이 리로드 결과를 받아 상태로 둔다", appSource.includes("setReloadOutcome") && appSource.includes("api.rcon.reload"));
+
+  // 25-8 .skripttool.json 에는 호스트·포트만
+  const configWithRcon = buildProjectConfig("RCON 프로젝트", env("1.21.4", "2.10.0", []), {
+    rcon: { host: "127.0.0.1", port: 25576 }
+  });
+  const configText = serializeProjectConfig(configWithRcon);
+  const parsedConfig = JSON.parse(configText) as { rcon?: { host?: string; port?: number; password?: string } };
+  check("RCON 주소를 .skripttool.json 에 저장한다", parsedConfig.rcon?.host === "127.0.0.1" && parsedConfig.rcon?.port === 25576);
+  check("비밀번호는 .skripttool.json 에 쓰지 않는다", !configText.toLowerCase().includes("password"));
+  const replayed = parseProjectConfig(
+    JSON.stringify({ ...parsedConfig, rcon: { host: "127.0.0.1", port: 25576, password: "s3cret" } }),
+    "RCON 프로젝트"
+  );
+  check("설정 파일에 비밀번호가 있어도 읽지 않는다", JSON.stringify(replayed.config.rcon) === JSON.stringify({ host: "127.0.0.1", port: 25576 }), JSON.stringify(replayed.config.rcon));
+  check(
+    "포트가 잘못된 RCON 설정은 버린다",
+    parseProjectConfig(JSON.stringify({ ...parsedConfig, rcon: { host: "127.0.0.1", port: 99999 } }), "x").config.rcon === undefined
+  );
+  check("기본 RCON 주소는 127.0.0.1:25575", defaultRconConfig().host === "127.0.0.1" && defaultRconConfig().port === 25575);
+}
+
+// ── 26. 확장(애드온) 설명 보강 (v2.9 피드백 1) ─────────────────────────────
+section("26. 확장(애드온) 설명 보강");
+{
+  const guides = addonPackages.map((addon) => ({ addon, guide: buildAddonGuide(addon) }));
+  check("카탈로그 애드온이 14개다", addonPackages.length === 14, String(addonPackages.length));
+  check(
+    "모든 애드온에 주의사항(notes)이 있다",
+    addonPackages.every((addon) => (addon.notes?.length ?? 0) > 0),
+    addonPackages.filter((addon) => (addon.notes?.length ?? 0) === 0).map((addon) => addon.id).join(", ")
+  );
+  check("모든 애드온의 설명이 문장으로 나뉜다", guides.every((entry) => entry.guide.summary.length >= 1));
+  check("모든 애드온에 대표 구문 안내가 하나 이상 있다", guides.every((entry) => entry.guide.syntaxGuide.length >= 1));
+  check("모든 애드온에 주의사항이 두 개 이상이다", guides.every((entry) => entry.guide.cautions.length >= 2));
+  check(
+    "구문 안내에 용도(한 줄)가 붙는다",
+    guides.every((entry) => entry.guide.syntaxGuide.every((item) => item.label.trim().length > 0 && item.usage.trim().length > 0))
+  );
+
+  const nametagGuide = buildAddonGuide(findAddonPackage("skripttool-nametag")!);
+  check(
+    "NameTag 주의사항이 TextDisplay·1.19.4 기반임을 알려 준다",
+    nametagGuide.cautions.some((caution) => caution.includes("TextDisplay") && caution.includes("1.19.4")),
+    nametagGuide.cautions.join(" / ")
+  );
+  check(
+    "NameTag 주의사항이 jar 설치를 안내한다",
+    nametagGuide.cautions.some((caution) => caution.includes(".jar"))
+  );
+  check("NameTag 는 문법 7개의 용도를 보여 준다", nametagGuide.syntaxGuide.length === 7);
+  const skbeeGuide = buildAddonGuide(findAddonPackage("skbee")!);
+  check(
+    "SkBee 주의사항이 3.26.0 / 26.1 조건을 알려 준다",
+    skbeeGuide.cautions.some((caution) => caution.includes("3.26.0") && caution.includes("26.1"))
+  );
+  const legacyGuide = buildAddonGuide(findAddonPackage("skrayfall")!);
+  check(
+    "구형 애드온은 지원 범위 밖에서 동작하지 않는다고 알려 준다",
+    legacyGuide.cautions.some((caution) => caution.includes("구형") && caution.includes("1.21.1"))
+  );
+  const requiresGuide = buildAddonGuide(findAddonPackage("skript-placeholders")!);
+  check(
+    "함께 설치해야 하는 플러그인을 주의사항에 넣는다",
+    requiresGuide.cautions.some((caution) => caution.includes("PlaceholderAPI"))
+  );
+
+  const customGuide = buildAddonGuide(
+    customAddonPackage({
+      id: "custom-guide-test",
+      name: "설명 테스트",
+      version: "1.0.0",
+      description: "커스텀 애드온 설명",
+      syntaxes: ["set test thing of %player% to %string%", "reset test thing of %player%"],
+      source: "manual",
+      enabled: true
+    })
+  );
+  check("커스텀 애드온은 적어 둔 구문을 그대로 보여 준다", customGuide.syntaxGuide.length === 2);
+  check(
+    "커스텀 애드온에는 버전 판정을 하지 않는다고 알려 준다",
+    customGuide.cautions.some((caution) => caution.includes("버전 판정"))
+  );
+  check(
+    "검색이 주의사항 문구까지 찾는다",
+    addonGuideMatches(findAddonPackage("skripttool-nametag")!, null, "TextDisplay") === true
+  );
+  check(
+    "검색어가 없으면 모두 통과시킨다",
+    addonGuideMatches(findAddonPackage("skbee")!, null, "   ") === true
+  );
+
+  const addonManagerSource = fs.readFileSync(path.resolve(process.cwd(), "src/addons/AddonManager.tsx"), "utf8");
+  const guideSource = fs.readFileSync(path.resolve(process.cwd(), "src/addons/addonGuide.ts"), "utf8");
+  const styleSource = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+  check("확장 카드가 설명 펼치기를 쓴다", addonManagerSource.includes("toggleExpanded") && addonManagerSource.includes("addon-guide"));
+  check("설명은 기본이 접힘이다", addonManagerSource.includes("useState<Set<string>>(() => new Set())"));
+  check("카드가 같은 안내 생성기를 쓴다", addonManagerSource.includes("buildAddonGuide") && guideSource.includes("export function buildAddonGuide"));
+  check("카드에 기능·구문·주의사항 세 묶음이 있다", ["addon-guide-summary", "addon-guide-syntax", "addon-guide-cautions"].every((name) => addonManagerSource.includes(name)));
+  check("검색이 안내 문구를 함께 본다", addonManagerSource.includes("addonGuideMatches"));
+  check("설명 UI 스타일이 있다", [".addon-guide", ".addon-guide-cautions", ".addon-guide-syntax"].every((selector) => styleSource.includes(selector)));
+}
+
+// ── 27. 에디터 리로드 → RCON sk reload (v2.9 피드백 3) ─────────────────────
+section("27. 에디터 리로드 → RCON sk reload");
+{
+  const okOutcome = {
+    ok: true,
+    command: "sk reload shop",
+    response: "[Skript] Reloaded shop.sk",
+    scope: "file" as const,
+    scriptName: "shop.sk",
+    at: "2026-12-05T03:00:00.000Z"
+  };
+  const okDescription = describeReloadOutcome(okOutcome);
+  check("성공 배너 제목에 보낸 명령이 있다", okDescription.tone === "ok" && okDescription.title.includes("sk reload shop"), okDescription.title);
+  check("성공 배너 본문에 서버 응답이 있다", okDescription.body.includes("Reloaded shop.sk"));
+  const failDescription = describeReloadOutcome({
+    ...okOutcome,
+    ok: false,
+    message: "RCON 인증에 실패했습니다."
+  });
+  check("실패 배너는 오류 톤이다", failDescription.tone === "error");
+  check("실패 배너에 이유가 있다", failDescription.body.includes("인증"));
+  check("상태줄 문구에 RCON 결과가 남는다", reloadStatusLine(okOutcome).includes("sk reload shop"));
+  check("전체 리로드 이름을 구분한다", reloadScopeLabel("all") === "전체 리로드");
+  check("접속 주소를 한 줄로 보여 준다", rconEndpointLabel({ host: "127.0.0.1", port: 25575 }) === "127.0.0.1:25575");
+  check("서버 응답의 오류 문구를 알아챈다", responseLooksLikeError("[Skript] Unknown command") === true);
+  check("정상 응답은 오류로 보지 않는다", responseLooksLikeError("[Skript] Reloaded shop.sk") === false);
+
+  const disabledGuide = serverPropertiesGuide({
+    found: true,
+    serverDir: "/srv/mc",
+    path: "/srv/mc/server.properties",
+    enableRcon: false,
+    port: 25575,
+    hasPassword: false,
+    message: ""
+  });
+  check("RCON 이 꺼져 있으면 켜는 방법을 알려 준다", disabledGuide.state === "disabled");
+  check(
+    "안내에 enable-rcon=true 와 재시작이 들어 있다",
+    disabledGuide.lines.some((line) => line.includes("enable-rcon=true")) &&
+      disabledGuide.lines.some((line) => line.includes("재시작"))
+  );
+  const noPasswordGuide = serverPropertiesGuide({
+    found: true,
+    serverDir: "/srv/mc",
+    enableRcon: true,
+    port: 25576,
+    hasPassword: false,
+    message: ""
+  });
+  check("비밀번호가 비면 rcon.password 를 채우라고 안내한다", noPasswordGuide.state === "missing-password" && noPasswordGuide.lines.some((line) => line.includes("rcon.password")));
+  const readyGuide = serverPropertiesGuide({
+    found: true,
+    serverDir: "/srv/mc",
+    path: "/srv/mc/server.properties",
+    enableRcon: true,
+    port: 25576,
+    hasPassword: true,
+    message: ""
+  });
+  check("준비된 서버는 포트와 함께 정상이라고 알려 준다", readyGuide.state === "ok" && readyGuide.lines.some((line) => line.includes("25576")));
+  const missingGuide = serverPropertiesGuide({ found: false, serverDir: null, message: "" });
+  check("server.properties 가 없으면 plugins 폴더를 열라고 안내한다", missingGuide.state === "not-found" && missingGuide.lines.some((line) => line.includes("plugins 폴더")));
+
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const appSource = readSource("src/App.tsx");
+  const tabBarSource = readSource("src/workspace/TabBar.tsx");
+  const bannerSource = readSource("src/rcon/ReloadBanner.tsx");
+  const dialogSource = readSource("src/rcon/RconSettingsDialog.tsx");
+  const styleSource = readSource("src/styles.css");
+
+  check("에디터 툴바에 리로드 버튼이 있다", tabBarSource.includes("reload-btn") && tabBarSource.includes("리로드"));
+  check("리로드 옵션에 전체 리로드(sk reload all)가 있다", tabBarSource.includes("sk reload all"));
+  check("리로드 옵션에서 RCON 설정을 열 수 있다", tabBarSource.includes("RCON 설정"));
+  check("App 이 현재 파일·전체 리로드를 연결한다", appSource.includes('handleReload("file")') && appSource.includes('handleReload("all")'));
+  check(
+    "리로드 전에 저장하지 않은 변경을 저장한다",
+    appSource.includes("tabs.filter((tab) => isTabDirty(tab))") && appSource.includes("await saveTab(tab.path)")
+  );
+  check(
+    "전체 리로드는 열린 탭을 모두 저장한다",
+    appSource.includes('scope === "all" ? dirtyTabs') && appSource.includes("setReloading(true)")
+  );
+  check("저장에 실패하면 리로드를 멈춘다", appSource.includes("리로드를 멈췄습니다"));
+  check("서버 응답을 배너로 보여 준다", appSource.includes("<ReloadBanner") && bannerSource.includes("<pre>"));
+  check("배너에서 RCON 설정으로 갈 수 있다", bannerSource.includes("RCON 설정 열기"));
+  check("RCON 설정에 호스트·포트·비밀번호 입력이 있다", dialogSource.includes('type="password"') && dialogSource.includes("호스트") && dialogSource.includes("포트"));
+  check("RCON 설정에 연결 테스트가 있다", dialogSource.includes("연결 테스트") && dialogSource.includes("api.rcon.test"));
+  check("server.properties 비밀번호를 불러올 수 있다", dialogSource.includes("api.rcon.importFromServer"));
+  check("server.properties 안내를 설정 창에 보여 준다", dialogSource.includes("serverPropertiesGuide"));
+  check("리로드 UI 스타일이 있다", [".reload-control", ".reload-banner", ".rcon-dialog", ".reload-menu"].every((selector) => styleSource.includes(selector)));
+}
+
+}
+
+runServerVerification()
+  .then(() => {
+    console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
+    if (failures > 0) {
+      process.exitCode = 1;
+    }
+  })
+  .catch((error) => {
+    console.log(`\n검증 중 오류: ${error instanceof Error ? error.stack : String(error)}`);
+    process.exitCode = 1;
+  });

@@ -1,6 +1,6 @@
 import { createDefaultEnvironment, type CustomAddonEntry } from "../catalog";
 import { normalizeEnvironment } from "../environment/normalize";
-import { PROJECT_CONFIG_VERSION, type ProjectConfig } from "./types";
+import { PROJECT_CONFIG_VERSION, type ProjectConfig, type RconConfig } from "./types";
 
 type EnvironmentLike = {
   minecraftVersion: string;
@@ -8,6 +8,39 @@ type EnvironmentLike = {
   addons: string[];
   customAddons?: CustomAddonEntry[];
 };
+
+export const DEFAULT_RCON_HOST = "127.0.0.1";
+export const DEFAULT_RCON_PORT = 25575;
+
+/**
+ * RCON 주소를 검증합니다. 비밀번호는 여기에 담지 않습니다.
+ * 값이 없거나 형태가 틀리면 null (기본값을 쓰라는 뜻).
+ */
+export function sanitizeRconConfig(value: unknown): RconConfig | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const candidate = value as { host?: unknown; port?: unknown };
+  const host = typeof candidate.host === "string" ? candidate.host.trim() : "";
+  if (!host || host.length > 253 || /[\s/\\]/.test(host)) {
+    return null;
+  }
+  const port = typeof candidate.port === "number" ? candidate.port : Number.parseInt(String(candidate.port ?? ""), 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return null;
+  }
+  return { host, port };
+}
+
+/** 화면·설정의 기본 RCON 주소 */
+export function defaultRconConfig(overrides: Partial<RconConfig> = {}): RconConfig {
+  const host = typeof overrides.host === "string" && overrides.host.trim() ? overrides.host.trim() : DEFAULT_RCON_HOST;
+  const port =
+    typeof overrides.port === "number" && Number.isInteger(overrides.port) && overrides.port > 0 && overrides.port <= 65535
+      ? overrides.port
+      : DEFAULT_RCON_PORT;
+  return { host, port };
+}
 
 /** `.skripttool.json`은 사람이 읽을 수 있게 2칸 들여쓰기로 저장합니다. */
 export function serializeProjectConfig(config: ProjectConfig): string {
@@ -21,6 +54,8 @@ export function serializeProjectConfig(config: ProjectConfig): string {
     ...(config.customAddons && config.customAddons.length > 0
       ? { customAddons: config.customAddons.map((entry) => ({ ...entry, syntaxes: [...entry.syntaxes] })) }
       : {}),
+    // RCON 은 호스트·포트만 저장합니다. 비밀번호는 절대 이 파일에 쓰지 않습니다.
+    ...(config.rcon ? { rcon: { host: config.rcon.host, port: config.rcon.port } } : {}),
     createdAt: config.createdAt,
     updatedAt: config.updatedAt
   };
@@ -30,9 +65,10 @@ export function serializeProjectConfig(config: ProjectConfig): string {
 export function buildProjectConfig(
   name: string,
   environment: EnvironmentLike,
-  options: { createdAt?: string } = {}
+  options: { createdAt?: string; rcon?: RconConfig | null } = {}
 ): ProjectConfig {
   const now = new Date().toISOString();
+  const rcon = options.rcon ? sanitizeRconConfig(options.rcon) : null;
   return {
     configVersion: PROJECT_CONFIG_VERSION,
     name,
@@ -42,6 +78,7 @@ export function buildProjectConfig(
     ...(environment.customAddons && environment.customAddons.length > 0
       ? { customAddons: environment.customAddons.map((entry) => ({ ...entry, syntaxes: [...entry.syntaxes] })) }
       : {}),
+    ...(rcon ? { rcon } : {}),
     createdAt: options.createdAt ?? now,
     updatedAt: now
   };
@@ -67,6 +104,7 @@ export function parseProjectConfig(text: string | null, fallbackName: string): {
       return { config: buildProjectConfig(fallbackName, createDefaultEnvironment()), recovered: true };
     }
     const name = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : fallbackName;
+    const rcon = sanitizeRconConfig(parsed.rcon);
     return {
       config: {
         configVersion: typeof parsed.configVersion === "number" ? parsed.configVersion : PROJECT_CONFIG_VERSION,
@@ -75,6 +113,7 @@ export function parseProjectConfig(text: string | null, fallbackName: string): {
         skriptVersion: environment.skriptVersion,
         addons: environment.addons,
         customAddons: environment.customAddons,
+        ...(rcon ? { rcon } : {}),
         createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : undefined,
         updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : undefined
       },

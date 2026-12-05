@@ -14,11 +14,27 @@ import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 import {
+  detectScriptsLayout,
+  readServerProperties,
+  readServerPropertiesPassword,
+  scanPluginsForLayout,
+  type ScriptsLayout
+} from "./mcServer.cjs";
+import {
   getMcLibraryStatus,
   pickMcLibraryPack,
   removeMcLibraryVersion,
   syncMcLibrary
 } from "./minecraftLibrary.cjs";
+import { reloadSkript, testRconConnection } from "./rcon.cjs";
+import { sanitizeRconEndpoint } from "./rconProtocol.cjs";
+import {
+  hasRconSecret,
+  loadRconSecret,
+  rconEncryptionAvailable,
+  rconStorageLabel,
+  saveRconSecret
+} from "./rconSettings.cjs";
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const SKIP_DIRECTORIES = new Set(["node_modules", "dist", "dist-electron", "release", ".git", ".vscode", ".idea"]);
@@ -208,9 +224,69 @@ async function buildTree(directory: string, base = "", depth = 0): Promise<TreeN
   return [...folders, ...files];
 }
 
-async function snapshot(rootPath: string) {
-  const tree = await buildTree(rootPath);
-  return { root: { name: path.basename(rootPath), path: rootPath }, tree };
+/**
+ * 워크스페이스 스냅샷. root.path 는 .sk 파일을 읽고 쓰는 실제 폴더(scriptsRoot)이고,
+ * layout 에 사용자가 고른 폴더(plugins·서버 폴더)와 안내를 함께 담습니다.
+ * 일반 폴더는 layout.kind === "scripts" 로 예전과 똑같이 동작합니다.
+ */
+async function snapshot(scriptsRoot: string, layout: ScriptsLayout) {
+  const tree = await buildTree(scriptsRoot);
+  return {
+    root: { name: path.basename(layout.openedPath), path: scriptsRoot },
+    tree,
+    layout: toLayoutDto(layout)
+  };
+}
+
+function toLayoutDto(layout: ScriptsLayout) {
+  return {
+    kind: layout.kind,
+    openedPath: layout.openedPath,
+    scriptsRoot: layout.scriptsRoot,
+    pluginsRoot: layout.pluginsRoot,
+    serverDir: layout.serverDir,
+    note: layout.note
+  };
+}
+
+/**
+ * 렌더러가 보낸 경로(rootPath = scriptsRoot)에 맞는 레이아웃을 다시 계산합니다.
+ * 새로고침 때는 처음 고른 폴더(openedPath)를 넘겨 이름·안내가 바뀌지 않게 합니다.
+ */
+async function layoutFor(rootPath: string, openedPath?: string | null): Promise<ScriptsLayout> {
+  const root = path.resolve(rootPath);
+  if (typeof openedPath === "string" && openedPath.trim()) {
+    const detected = await detectScriptsLayout(openedPath);
+    if (path.resolve(detected.scriptsRoot) === root) {
+      return detected;
+    }
+  }
+  const own = await detectScriptsLayout(root);
+  if (path.resolve(own.scriptsRoot) === root) {
+    return own;
+  }
+  return {
+    kind: "scripts",
+    openedPath: root,
+    scriptsRoot: root,
+    pluginsRoot: null,
+    serverDir: null,
+    serverPropertiesPath: null,
+    note: "스크립트 폴더 · 이 폴더의 .sk 파일을 엽니다."
+  };
+}
+
+/** 고른 폴더를 워크스페이스로 엽니다. (읽기·쓰기 허용 범위는 scriptsRoot 하나입니다) */
+async function openWorkspaceAt(selectedPath: string) {
+  const layout = await detectScriptsLayout(selectedPath);
+  allowedRoots.add(path.resolve(layout.scriptsRoot));
+  try {
+    const snap = await snapshot(layout.scriptsRoot, layout);
+    return { ...snap, config: await readConfigText(layout.scriptsRoot) };
+  } catch (error) {
+    allowedRoots.delete(path.resolve(layout.scriptsRoot));
+    throw error;
+  }
 }
 
 async function readConfigText(rootPath: string): Promise<string | null> {
@@ -445,6 +521,30 @@ ipcMain.handle(
       throw new Error("상위 폴더를 찾을 수 없습니다. 저장 위치를 다시 선택해 주세요.");
     }
 
+    const layout = await detectScriptsLayout(parent);
+
+    // plugins 폴더(또는 서버 폴더)를 골랐으면 하위에 새 폴더를 만들지 않고
+    // plugins/Skript/scripts 를 그대로 프로젝트 폴더로 씁니다. 이미 있는 .sk 는 건드리지 않습니다.
+    if (layout.kind !== "scripts") {
+      const scriptsRoot = path.resolve(layout.scriptsRoot);
+      const mainPath = path.join(scriptsRoot, MAIN_FILE);
+      try {
+        await fs.mkdir(scriptsRoot, { recursive: true });
+        await fs.writeFile(path.join(scriptsRoot, CONFIG_FILE), String(configText ?? ""), "utf8");
+        const existingMain = await fs.stat(mainPath).catch(() => null);
+        if (!existingMain) {
+          await fs.writeFile(mainPath, String(mainContent ?? ""), "utf8");
+        }
+      } catch (error) {
+        throw new Error(
+          `서버 plugins 폴더에 설정을 쓰지 못했습니다: ${errorMessage(error)} — 쓰기 권한이 있는지 확인해 주세요.`
+        );
+      }
+      allowedRoots.add(scriptsRoot);
+      const snap = await snapshot(scriptsRoot, layout);
+      return { ...snap, config: String(configText ?? ""), keptExisting: true };
+    }
+
     const folder = sanitizeFolderName(String(folderName ?? ""));
     const root = path.join(parent, folder);
     if (!isInside(parent, root) || root === parent) {
@@ -475,14 +575,14 @@ ipcMain.handle(
     }
 
     allowedRoots.add(root);
-    const tree = await buildTree(root);
-    return { root: { name: path.basename(root), path: root }, tree, config: String(configText ?? "") };
+    const snap = await snapshot(root, layout);
+    return { ...snap, config: String(configText ?? "") };
   }
 );
 
 ipcMain.handle("project:open", async () => {
   const rootPath = await askOpenDirectory({
-    title: "Skript 프로젝트 폴더 열기",
+    title: "스크립트 폴더 또는 서버 plugins 폴더 열기",
     buttonLabel: "프로젝트 열기",
     properties: ["openDirectory"]
   });
@@ -492,15 +592,8 @@ ipcMain.handle("project:open", async () => {
   }
 
   try {
-    allowedRoots.add(rootPath);
-    const tree = await buildTree(rootPath);
-    return {
-      root: { name: path.basename(rootPath), path: rootPath },
-      tree,
-      config: await readConfigText(rootPath)
-    };
+    return await openWorkspaceAt(rootPath);
   } catch (error) {
-    allowedRoots.delete(rootPath);
     throw new Error(`프로젝트 폴더를 읽지 못했습니다: ${errorMessage(error)}`);
   }
 });
@@ -517,15 +610,8 @@ ipcMain.handle("project:openAt", async (_event, targetPath: string) => {
     throw new Error("프로젝트 폴더를 찾을 수 없습니다. 이동되었거나 삭제되었을 수 있습니다.");
   }
   try {
-    allowedRoots.add(rootPath);
-    const tree = await buildTree(rootPath);
-    return {
-      root: { name: path.basename(rootPath), path: rootPath },
-      tree,
-      config: await readConfigText(rootPath)
-    };
+    return await openWorkspaceAt(rootPath);
   } catch (error) {
-    allowedRoots.delete(rootPath);
     throw new Error(`프로젝트 폴더를 읽지 못했습니다: ${errorMessage(error)}`);
   }
 });
@@ -537,12 +623,196 @@ ipcMain.handle("project:readConfig", async (_event, rootPath: string) => {
 
 ipcMain.handle("project:writeConfig", async (_event, rootPath: string, configText: string) => {
   const root = requireRoot(rootPath);
+  await fs.mkdir(root, { recursive: true });
   await fs.writeFile(path.join(root, CONFIG_FILE), configText, "utf8");
+});
+
+/* ---------------- plugins 폴더 · RCON ---------------- */
+
+/** workspace.root.path(scriptsRoot) 로 레이아웃을 다시 계산합니다. */
+async function layoutOfRoot(rootPath: string): Promise<ScriptsLayout> {
+  const root = requireRoot(rootPath);
+  const layout = await detectScriptsLayout(root);
+  if (path.resolve(layout.scriptsRoot) === root) {
+    return layout;
+  }
+  return {
+    kind: "scripts",
+    openedPath: root,
+    scriptsRoot: root,
+    pluginsRoot: null,
+    serverDir: null,
+    serverPropertiesPath: null,
+    note: "스크립트 폴더 · 이 폴더의 .sk 파일을 엽니다."
+  };
+}
+
+/** plugins 폴더의 .jar 들을 읽어 애드온 목록을 돌려줍니다. */
+ipcMain.handle("plugins:scanAddons", async (_event, rootPath: string) => {
+  const layout = await layoutOfRoot(rootPath);
+  if (!layout.pluginsRoot) {
+    return {
+      ok: false,
+      pluginsRoot: null,
+      items: [],
+      message: "이 워크스페이스는 plugins 폴더가 아니라서 jar 를 읽을 수 없습니다. 서버의 plugins 폴더를 열어 주세요."
+    };
+  }
+  const scanned = await scanPluginsForLayout(layout);
+  return {
+    ok: true,
+    pluginsRoot: scanned.pluginsRoot,
+    items: scanned.items,
+    message:
+      scanned.items.length === 0
+        ? "plugins 폴더에 .jar 파일이 없습니다."
+        : `plugins 폴더에서 플러그인 ${scanned.items.length}개를 찾았습니다.`
+  };
+});
+
+/** 서버 폴더의 server.properties 에서 RCON 설정 상태를 읽습니다. */
+ipcMain.handle("server:rconInfo", async (_event, rootPath: string) => {
+  const layout = await layoutOfRoot(rootPath);
+  const read = await readServerProperties(layout.serverDir);
+  if (!read) {
+    return {
+      found: false,
+      serverDir: layout.serverDir,
+      message: layout.serverDir
+        ? "서버 폴더에서 server.properties 를 찾지 못했습니다."
+        : "server.properties 를 찾지 못했습니다. plugins 폴더나 서버 폴더를 열면 자동으로 확인합니다."
+    };
+  }
+  return {
+    found: true,
+    serverDir: layout.serverDir,
+    path: read.path,
+    enableRcon: read.info.enableRcon,
+    port: read.info.port,
+    hasPassword: read.info.hasPassword,
+    message: read.info.enableRcon
+      ? "server.properties 에 RCON 이 켜져 있습니다."
+      : "server.properties 에 RCON 이 꺼져 있습니다. enable-rcon=true 로 바꾸고 서버를 재시작해야 합니다."
+  };
+});
+
+/** 저장된 RCON 비밀번호가 있는지만 알려 줍니다. 값은 렌더러로 보내지 않습니다. */
+ipcMain.handle("rcon:status", async (_event, host: string, port: number) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, message: endpoint.message };
+  }
+  return {
+    ok: true,
+    host: endpoint.host,
+    port: endpoint.port,
+    hasPassword: await hasRconSecret(endpoint.host, endpoint.port),
+    encryptionAvailable: rconEncryptionAvailable(),
+    storage: rconStorageLabel()
+  };
+});
+
+/**
+ * 비밀번호 저장(또는 삭제). userData 에만 쓰고 프로젝트 폴더에는 남기지 않습니다.
+ *  - password 문자열 : 새로 저장
+ *  - null            : 저장된 비밀번호 삭제
+ *  - 생략(undefined) : 기존 값 유지 (주소만 바꿀 때 비밀번호가 지워지지 않게)
+ */
+ipcMain.handle("rcon:saveSettings", async (_event, host: string, port: number, password?: string | null) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, message: endpoint.message };
+  }
+  const hasPassword =
+    password === undefined
+      ? await hasRconSecret(endpoint.host, endpoint.port)
+      : await saveRconSecret(endpoint.host, endpoint.port, password);
+  return {
+    ok: true,
+    host: endpoint.host,
+    port: endpoint.port,
+    hasPassword,
+    encryptionAvailable: rconEncryptionAvailable(),
+    storage: rconStorageLabel(),
+    message:
+      password === undefined
+        ? "RCON 주소를 저장했습니다."
+        : hasPassword
+          ? "비밀번호를 저장했습니다."
+          : "저장된 비밀번호를 지웠습니다."
+  };
+});
+
+/** server.properties 의 rcon.password 를 읽어 저장합니다. (사용자가 누를 때만) */
+ipcMain.handle("rcon:importFromServer", async (_event, rootPath: string, host: string, port: number) => {
+  const layout = await layoutOfRoot(rootPath);
+  const password = await readServerPropertiesPassword(layout.serverDir);
+  if (!password) {
+    return {
+      ok: false,
+      message: "server.properties 에서 rcon.password 를 찾지 못했습니다. 서버 설정을 확인해 주세요."
+    };
+  }
+  const read = await readServerProperties(layout.serverDir);
+  const endpoint = sanitizeRconEndpoint(host, read?.info.port ?? port);
+  if (!endpoint.ok) {
+    return { ok: false, message: endpoint.message };
+  }
+  const hasPassword = await saveRconSecret(endpoint.host, endpoint.port, password);
+  return {
+    ok: true,
+    host: endpoint.host,
+    port: endpoint.port,
+    hasPassword,
+    encryptionAvailable: rconEncryptionAvailable(),
+    storage: rconStorageLabel(),
+    message: `server.properties 의 비밀번호를 ${endpoint.host}:${endpoint.port} 로 저장했습니다.`
+  };
+});
+
+/** 연결 테스트. 저장된 비밀번호로 인증하고 list 응답까지 확인합니다. */
+ipcMain.handle("rcon:test", async (_event, host: string, port: number) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, command: "list", response: "", message: endpoint.message };
+  }
+  const password = await loadRconSecret(endpoint.host, endpoint.port);
+  if (password === null) {
+    return {
+      ok: false,
+      command: "list",
+      response: "",
+      message: "저장된 RCON 비밀번호가 없습니다. 설정에서 비밀번호를 먼저 저장해 주세요."
+    };
+  }
+  return testRconConnection({ host: endpoint.host, port: endpoint.port, password });
+});
+
+/**
+ * 에디터의 리로드 버튼. 스크립트 이름(없으면 전체)으로 `sk reload` 를 보냅니다.
+ * 인증 정보는 main 이 userData 에서 직접 읽습니다.
+ */
+ipcMain.handle("rcon:reload", async (_event, host: string, port: number, scriptPath: string | null) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, command: "", response: "", message: endpoint.message };
+  }
+  const password = await loadRconSecret(endpoint.host, endpoint.port);
+  if (password === null) {
+    return {
+      ok: false,
+      command: "",
+      response: "",
+      message:
+        "저장된 RCON 비밀번호가 없습니다. 리로드 설정에서 비밀번호를 저장한 뒤 다시 눌러 주세요."
+    };
+  }
+  return reloadSkript({ host: endpoint.host, port: endpoint.port, password, scriptPath });
 });
 
 ipcMain.handle("workspace:openFolder", async () => {
   const rootPath = await askOpenDirectory({
-    title: "Skript 프로젝트 폴더 열기",
+    title: "스크립트 폴더 또는 서버 plugins 폴더 열기",
     properties: ["openDirectory", "createDirectory"]
   });
 
@@ -550,12 +820,14 @@ ipcMain.handle("workspace:openFolder", async () => {
     return null;
   }
 
-  allowedRoots.add(rootPath);
-  return snapshot(rootPath);
+  const layout = await detectScriptsLayout(rootPath);
+  allowedRoots.add(path.resolve(layout.scriptsRoot));
+  return snapshot(layout.scriptsRoot, layout);
 });
 
-ipcMain.handle("workspace:refresh", async (_event, rootPath: string) => {
-  return snapshot(requireRoot(rootPath));
+ipcMain.handle("workspace:refresh", async (_event, rootPath: string, openedPath?: string | null) => {
+  const root = requireRoot(rootPath);
+  return snapshot(root, await layoutFor(root, openedPath));
 });
 
 ipcMain.handle("workspace:readFile", async (_event, filePath: string) => {
@@ -584,6 +856,7 @@ ipcMain.handle("workspace:createFile", async (_event, rootPath: string, relative
     throw new Error("워크스페이스 밖에는 파일을 만들 수 없습니다.");
   }
 
+  // plugins 폴더만 있고 Skript/scripts 가 아직 없어도 첫 파일을 만들 수 있게 합니다.
   await fs.mkdir(path.dirname(target), { recursive: true });
   try {
     await fs.writeFile(target, content, { encoding: "utf8", flag: "wx" });

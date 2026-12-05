@@ -22,10 +22,13 @@ import { EnvironmentMenu } from "./environment/EnvironmentMenu";
 import { FlowInspector } from "./inspector/FlowInspector";
 import { LauncherScreen } from "./launcher/LauncherScreen";
 import { NewProjectDialog } from "./launcher/NewProjectDialog";
-import { buildProjectConfig, environmentOf, parseProjectConfig, serializeProjectConfig } from "./project/config";
+import { buildProjectConfig, defaultRconConfig, environmentOf, parseProjectConfig, serializeProjectConfig } from "./project/config";
 import { forgetProject, loadRecents, rememberProject } from "./project/recents";
 import { newProjectMainScript } from "./project/template";
-import { PROJECT_CONFIG_FILE, type NewProjectSpec, type RecentProject } from "./project/types";
+import { PROJECT_CONFIG_FILE, type NewProjectSpec, type RecentProject, type RconConfig } from "./project/types";
+import { ReloadBanner } from "./rcon/ReloadBanner";
+import { RconSettingsDialog } from "./rcon/RconSettingsDialog";
+import { reloadStatusLine, rconEndpointLabel, type ReloadOutcome, type ReloadScope } from "./rcon/reload";
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { describeError, type ErrorNotice } from "./lib/errors";
 import { ErrorBanner } from "./ui/ErrorBanner";
@@ -60,6 +63,7 @@ import { TabBar } from "./workspace/TabBar";
 import { isTabDirty, type OpenTab, type WorkspaceState } from "./workspace/types";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { draftAgeLabel } from "./workspace/drafts";
+import { layoutBadge, layoutSummary } from "./workspace/layout";
 
 type Screen = "launcher" | "editor";
 
@@ -96,6 +100,13 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<"library" | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  /** RCON 설정 모달 (리로드) */
+  const [rconSettingsOpen, setRconSettingsOpen] = useState(false);
+  /** 이 프로젝트의 RCON 주소 (비밀번호는 앱 데이터에만 저장) */
+  const [rconConfig, setRconConfig] = useState<RconConfig>(() => defaultRconConfig());
+  /** 마지막 리로드 결과 (서버 콘솔 응답 배너) */
+  const [reloadOutcome, setReloadOutcome] = useState<ReloadOutcome | null>(null);
+  const [reloading, setReloading] = useState(false);
   /** 시각 도구 팔레트(Ctrl+I) */
   const [toolsOpen, setToolsOpen] = useState(false);
   /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
@@ -242,6 +253,8 @@ export function App() {
       setProjectName(parsed.config.name);
       setProjectCreatedAt(parsed.config.createdAt ?? null);
       setEnvironment(env);
+      setRconConfig(parsed.config.rcon ?? defaultRconConfig());
+      setReloadOutcome(null);
       setScreen("editor");
       setRecents((previous) => {
         if (opened.state.kind === "memory") {
@@ -270,8 +283,12 @@ export function App() {
             : `${parsed.config.name} 폴더에 설정 파일이 없어 기본값으로 열고 .skripttool.json을 저장했습니다.`
         );
       } else {
+        const layoutNote =
+          opened.state.layout && opened.state.layout.kind !== "scripts"
+            ? ` · ${layoutSummary(opened.state.layout)}`
+            : "";
         setStatus(
-          `${parsed.config.name} 열기 완료 · MC ${env.minecraftVersion} · Skript ${env.skriptVersion} · 애드온 ${env.addons.length}`
+          `${parsed.config.name} 열기 완료 · MC ${env.minecraftVersion} · Skript ${env.skriptVersion} · 애드온 ${env.addons.length}${layoutNote}`
         );
       }
     },
@@ -372,7 +389,8 @@ export function App() {
       }
       try {
         const config = buildProjectConfig(projectName || workspace.root.name, next, {
-          createdAt: projectCreatedAt ?? undefined
+          createdAt: projectCreatedAt ?? undefined,
+          rcon: rconConfig
         });
         await writeProjectConfigText(workspace, serializeProjectConfig(config));
         remember(workspace, config.name, next);
@@ -381,7 +399,109 @@ export function App() {
         setStatus(`${note} · 설정 저장 실패: ${describeError(error)}`);
       }
     },
-    [projectCreatedAt, projectName, remember, workspace]
+    [projectCreatedAt, projectName, rconConfig, remember, workspace]
+  );
+
+  /** RCON 주소는 .skripttool.json 에 저장하고, 비밀번호는 main 이 앱 데이터에 따로 저장합니다. */
+  const persistRconConfig = useCallback(
+    async (next: RconConfig) => {
+      setRconConfig(next);
+      if (!workspace || !environment) {
+        return;
+      }
+      try {
+        const config = buildProjectConfig(projectName || workspace.root.name, environment, {
+          createdAt: projectCreatedAt ?? undefined,
+          rcon: next
+        });
+        await writeProjectConfigText(workspace, serializeProjectConfig(config));
+        setStatus(`RCON 주소 ${rconEndpointLabel(next)} 저장됨 · 비밀번호는 앱 데이터에만 둡니다.`);
+      } catch (error) {
+        setStatus(`RCON 주소 저장 실패: ${describeError(error)}`);
+      }
+    },
+    [environment, projectCreatedAt, projectName, workspace]
+  );
+
+  /**
+   * 🔄 리로드 — 미저장 변경을 먼저 저장하고, 서버 RCON 으로 `sk reload` 를 보냅니다.
+   * 응답은 배너·상태줄에 그대로 보여 줍니다.
+   */
+  const handleReload = useCallback(
+    async (scope: ReloadScope) => {
+      const api = window.skriptApi;
+      const scriptPath = scope === "file" ? activeTab?.relativePath ?? null : null;
+      if (!workspace || workspace.kind !== "electron" || !api?.rcon) {
+        const outcome: ReloadOutcome = {
+          ok: false,
+          command: "",
+          response: "",
+          message: "리로드는 데스크톱 앱에서 서버 plugins 폴더(또는 스크립트 폴더)를 연 때만 됩니다.",
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+        return;
+      }
+      if (scope === "file" && !activeTab) {
+        setStatus("리로드할 파일을 먼저 열어 주세요.");
+        return;
+      }
+      setReloading(true);
+      try {
+        // 저장하지 않은 변경이 있으면 먼저 저장합니다. (서버가 최신 파일을 읽도록)
+        // 전체 리로드는 모든 파일을 다시 읽으므로 열린 탭 전부를 저장합니다.
+        const dirtyTabs = tabs.filter((tab) => isTabDirty(tab));
+        const toSave = scope === "all" ? dirtyTabs : dirtyTabs.filter((tab) => tab.path === activeTab?.path);
+        for (const tab of toSave) {
+          const saved = await saveTab(tab.path);
+          if (!saved) {
+            const outcome: ReloadOutcome = {
+              ok: false,
+              command: "",
+              response: "",
+              message: `${tab.name} 을(를) 저장하지 못해 리로드를 멈췄습니다.`,
+              scope,
+              scriptName: scriptPath,
+              at: new Date().toISOString()
+            };
+            setReloadOutcome(outcome);
+            setStatus(reloadStatusLine(outcome));
+            return;
+          }
+        }
+        const result = await api.rcon.reload(rconConfig.host, rconConfig.port, scriptPath);
+        const outcome: ReloadOutcome = {
+          ok: result.ok,
+          command: result.command,
+          response: result.response,
+          message: result.message,
+          elapsedMs: result.elapsedMs,
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+      } catch (error) {
+        const outcome: ReloadOutcome = {
+          ok: false,
+          command: "",
+          response: "",
+          message: describeError(error),
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+      } finally {
+        setReloading(false);
+      }
+    },
+    [activeTab, rconConfig.host, rconConfig.port, saveTab, tabs, workspace]
   );
 
   const handleQuickAddAddon = useCallback(
@@ -419,6 +539,8 @@ export function App() {
     setProjectName("");
     setProjectCreatedAt(null);
     setErrorNotice(null);
+    setReloadOutcome(null);
+    setRconConfig(defaultRconConfig());
     setStatus("새 프로젝트를 만들거나 최근 프로젝트를 여세요.");
   }, [closeWorkspace]);
 
@@ -673,6 +795,7 @@ export function App() {
 
   const kindLabel =
     workspace?.kind === "electron" ? "로컬 폴더" : workspace?.kind === "browser" ? "브라우저 폴더" : "메모리 프로젝트";
+  const layoutTag = layoutBadge(workspace?.layout);
   const configPathLabel = workspace
     ? workspace.kind === "electron"
       ? `${workspace.root.path}/${PROJECT_CONFIG_FILE}`
@@ -729,6 +852,7 @@ export function App() {
               <span className="project-name">{projectName || workspace?.root.name}</span>
               <span className="project-sep">·</span>
               <span className="project-mode">{kindLabel}</span>
+              {layoutTag && <span className="project-layout" title={layoutSummary(workspace?.layout)}>{layoutTag}</span>}
             </div>
 
             <div className="topbar-spacer" />
@@ -833,6 +957,17 @@ export function App() {
                 onSave={() => void saveTab()}
                 onSaveAs={() => void saveTabAs()}
                 canSave={Boolean(activeTab)}
+                onReload={() => void handleReload("file")}
+                onReloadAll={() => void handleReload("all")}
+                onOpenRconSettings={() => setRconSettingsOpen(true)}
+                reloading={reloading}
+                rconLabel={rconEndpointLabel(rconConfig)}
+              />
+
+              <ReloadBanner
+                outcome={reloadOutcome}
+                onClose={() => setReloadOutcome(null)}
+                onOpenSettings={() => setRconSettingsOpen(true)}
               />
 
               <div className={`editor-region ${inspectorOpen && activeTab ? "with-inspector" : ""}`}>
@@ -901,6 +1036,13 @@ export function App() {
                   MC {environment?.minecraftVersion} · Skript {environment?.skriptVersion} · 애드온{" "}
                   {(environment?.addons.length ?? 0) +
                     (environment?.customAddons ?? []).filter((entry) => entry.enabled !== false).length}
+                </button>
+                <button
+                  className="status-item status-link"
+                  onClick={() => setRconSettingsOpen(true)}
+                  title="RCON 리로드 설정 · 서버 콘솔에 sk reload 를 보냅니다"
+                >
+                  🔄 RCON {rconEndpointLabel(rconConfig)}
                 </button>
                 <button className="status-item status-link" onClick={() => openSettings("library")} title="공용 마크 리소스 라이브러리">
                   공용 리소스 라이브러리
@@ -985,6 +1127,7 @@ export function App() {
           environment={environment}
           configPathLabel={configPathLabel}
           focusAddonId={focusAddonId}
+          workspace={workspace}
           onClose={() => {
             setAddonsOpen(false);
             setFocusAddonId(null);
@@ -992,6 +1135,15 @@ export function App() {
           onChange={(next) => void persistEnvironment(next, "확장 구성을 바꿨습니다.")}
         />
       )}
+
+      <RconSettingsDialog
+        open={rconSettingsOpen}
+        config={rconConfig}
+        workspace={workspace}
+        onClose={() => setRconSettingsOpen(false)}
+        onConfigChange={(next) => void persistRconConfig(next)}
+        onStatus={setStatus}
+      />
 
       {pendingRestore && (
         <div className="modal-backdrop">

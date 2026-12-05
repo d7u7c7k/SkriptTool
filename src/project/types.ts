@@ -13,8 +13,19 @@ export type ProjectConfig = {
   addons: string[];
   /** 사용자가 직접 추가한 커스텀 애드온 (없는 예전 파일도 그대로 읽습니다) */
   customAddons?: CustomAddonEntry[];
+  /**
+   * RCON 접속 주소. 비밀번호는 여기에 두지 않고 앱 userData(safeStorage)에 따로 저장합니다.
+   * (프로젝트 폴더는 Git 저장소일 수 있어 비밀번호를 두면 커밋됩니다)
+   */
+  rcon?: RconConfig;
   createdAt?: string;
   updatedAt?: string;
+};
+
+/** `.skripttool.json` 에 저장되는 RCON 주소 (비밀번호 없음) */
+export type RconConfig = {
+  host: string;
+  port: number;
 };
 
 export const PROJECT_CONFIG_FILE = ".skripttool.json";

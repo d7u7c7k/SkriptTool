@@ -1,6 +1,6 @@
 {
   "name": "skript-tool",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "private": true,
   "author": "RaahooWorld",
   "description": "A minimal, hand-coding-first Skript editor for Minecraft with a learning flow inspector.",
@@ -14,7 +14,7 @@
     "dev": "npm run build:electron && concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:5173 && node scripts/start-electron.mjs\"",
     "build:electron": "tsc -p electron/tsconfig.json",
     "build": "node -e \"require('fs').rmSync('dist-electron',{recursive:true,force:true})\" && tsc && vite build && npm run build:electron",
-    "verify:completion": "esbuild scripts/verify-completion.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-completion.cjs --log-level=warning && node node_modules/.cache/verify-completion.cjs",
+    "verify:completion": "npm run build:electron && esbuild scripts/verify-completion.ts --bundle --platform=node --format=cjs --outfile=node_modules/.cache/verify-completion.cjs --log-level=warning && node node_modules/.cache/verify-completion.cjs",
     "preview": "vite preview --host 127.0.0.1",
     "electron": "node scripts/start-electron.mjs",
     "dist": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win nsis",

@@ -5339,3 +5339,496 @@ kbd {
   color: var(--muted);
   font-size: 10.5px;
 }
+
+/* ---------- v2.9: 워크스페이스 레이아웃 (plugins 폴더) ---------- */
+
+.tree-layout {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: -4px 12px 6px;
+  padding: 2px 7px;
+  border: 1px dashed var(--accent-line);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-layout {
+  margin-left: 2px;
+  padding: 1px 7px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.addon-server-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border: 1px dashed var(--accent-line);
+  border-radius: 6px;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+/* ---------- v2.9: 애드온 설명(펼치기) ---------- */
+
+.addon-toggle.guide {
+  color: var(--muted);
+}
+
+.addon-toggle.guide.open,
+.addon-toggle.guide:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.addon-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.addon-guide-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.addon-guide-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.addon-guide-summary,
+.addon-guide-cautions {
+  margin: 0;
+  padding-left: 14px;
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.addon-guide-cautions {
+  color: var(--warning);
+}
+
+.addon-guide-syntax {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.addon-guide-syntax li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.addon-guide-syntax code {
+  align-self: flex-start;
+  color: var(--tip);
+  font-size: 10px;
+}
+
+.addon-guide-usage {
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.addon-guide-detail {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+/* ---------- v2.9: plugins 폴더 jar 스캔 ---------- */
+
+.plugin-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 18px;
+  padding: 10px 12px;
+  border: 1px dashed var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+
+.plugin-scan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.plugin-scan-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.plugin-scan-head .mini-btn,
+.plugin-scan-head .ghost-btn {
+  margin-left: auto;
+}
+
+.plugin-scan-head .ghost-btn {
+  margin-left: 0;
+}
+
+.plugin-scan-path {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-scan-empty,
+.plugin-scan-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.plugin-scan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.plugin-scan-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 10.5px;
+}
+
+.plugin-scan-list li.blocked {
+  opacity: 0.7;
+}
+
+.plugin-scan-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.plugin-scan-name em {
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.plugin-scan-file {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-scan-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warning);
+  font-size: 9.5px;
+}
+
+.plugin-scan-list .addon-toggle {
+  margin-left: auto;
+}
+
+/* ---------- v2.9: 리로드(RCON) ---------- */
+
+.reload-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+}
+
+.reload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--accent-line);
+  border-radius: 7px 0 0 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.reload-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.reload-btn:disabled {
+  opacity: 0.45;
+}
+
+.reload-caret {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 26px;
+  border: 1px solid var(--accent-line);
+  border-left: none;
+  border-radius: 0 7px 7px 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.reload-caret:hover {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.reload-menu {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 260px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.reload-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+}
+
+.reload-menu button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.reload-menu button:disabled {
+  opacity: 0.4;
+}
+
+.reload-menu code {
+  color: var(--tip);
+  font-size: 10px;
+}
+
+.reload-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.reload-banner.ok {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.08);
+}
+
+.reload-banner.error {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.reload-banner-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--bg);
+}
+
+.reload-banner.ok .reload-banner-icon {
+  background: var(--ok);
+}
+
+.reload-banner.error .reload-banner-icon {
+  background: var(--error);
+}
+
+.reload-banner-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.reload-banner-body strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
+.reload-banner-body pre {
+  margin: 0;
+  max-height: 110px;
+  overflow: auto;
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------- v2.9: RCON 설정 모달 ---------- */
+
+.rcon-dialog {
+  width: min(660px, 100%);
+  max-height: min(86vh, 780px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.rcon-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 18px;
+  overflow-y: auto;
+}
+
+.rcon-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.rcon-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+}
+
+.rcon-hint {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.rcon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rcon-status-ok,
+.rcon-status-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 10.5px;
+}
+
+.rcon-status-ok {
+  color: var(--ok);
+}
+
+.rcon-status-error {
+  color: var(--error);
+}
+
+.server-guide h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.server-guide ul {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.server-guide.ok {
+  border-color: rgba(74, 222, 128, 0.4);
+}
+
+.server-guide.disabled,
+.server-guide.missing-password {
+  border-color: rgba(251, 191, 36, 0.4);
+}

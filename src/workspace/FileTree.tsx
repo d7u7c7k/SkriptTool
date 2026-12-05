@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, FolderPlus, PanelLeft, RefreshCw, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, FolderPlus, PanelLeft, RefreshCw, Server, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { countFiles, type FileNode, type TreeNode, type WorkspaceState } from "./types";
+import { layoutBadge, layoutSummary } from "./layout";
 
 type Props = {
   workspace: WorkspaceState;
@@ -124,6 +125,13 @@ export function FileTree({
         <span className="tree-count">{countFiles(workspace.tree)}</span>
       </div>
 
+      {layoutBadge(workspace.layout) && (
+        <div className="tree-layout" title={layoutSummary(workspace.layout)}>
+          <Server size={12} />
+          <span>{layoutBadge(workspace.layout)}</span>
+        </div>
+      )}
+
       {creating && (
         <form className="new-file-form" onSubmit={submit}>
           <input
@@ -177,7 +185,7 @@ export function FileTree({
 
       <div className="sidebar-foot">
         <span className={`mode-dot ${workspace.kind}`} />
-        {workspace.kind === "electron" && <span>로컬 폴더 연결됨</span>}
+        {workspace.kind === "electron" && <span>{layoutSummary(workspace.layout)} · 편집한 파일은 서버로 바로 저장됩니다</span>}
         {workspace.kind === "browser" && <span>브라우저 폴더 연결</span>}
         {workspace.kind === "memory" && <span>예제 워크스페이스 · 새로고침하면 초기화</span>}
       </div>
