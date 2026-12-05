@@ -210,7 +210,7 @@ export function App() {
       kind: state.kind,
       minecraftVersion: env.minecraftVersion,
       skriptVersion: env.skriptVersion,
-      addonCount: env.addons.length,
+      addonCount: env.addons.length + (env.customAddons ?? []).filter((entry) => entry.enabled !== false).length,
       openedAt: new Date().toISOString()
     };
     setRecents((previous) => rememberProject(previous, entry));
@@ -254,7 +254,7 @@ export function App() {
           kind: opened.state.kind,
           minecraftVersion: env.minecraftVersion,
           skriptVersion: env.skriptVersion,
-          addonCount: env.addons.length,
+          addonCount: env.addons.length + (env.customAddons ?? []).filter((entry) => entry.enabled !== false).length,
           openedAt: new Date().toISOString()
         });
       });
@@ -899,7 +899,8 @@ export function App() {
                   title="확장(애드온) 관리"
                 >
                   MC {environment?.minecraftVersion} · Skript {environment?.skriptVersion} · 애드온{" "}
-                  {environment?.addons.length ?? 0}
+                  {(environment?.addons.length ?? 0) +
+                    (environment?.customAddons ?? []).filter((entry) => entry.enabled !== false).length}
                 </button>
                 <button className="status-item status-link" onClick={() => openSettings("library")} title="공용 마크 리소스 라이브러리">
                   공용 리소스 라이브러리

@@ -81,7 +81,9 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
         <span>
           MC {environment.minecraftVersion} · Skript {environment.skriptVersion}
         </span>
-        <span className="env-addons">애드온 {environment.addons.length}</span>
+        <span className="env-addons">
+          애드온 {environment.addons.length + enabledCustomAddons(environment).length}
+        </span>
         <ChevronDown size={13} className={open ? "rotated" : ""} />
       </button>
 
