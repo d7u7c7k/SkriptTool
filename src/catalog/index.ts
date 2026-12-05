@@ -3,6 +3,7 @@ export type {
   AddonCategory,
   AddonCompatibility,
   AddonPackage,
+  CustomAddonEntry,
   EnvironmentConfig,
   MinecraftVersion,
   SkriptRelease,
@@ -10,6 +11,35 @@ export type {
   VersionRangeSpec
 } from "./types";
 export { addonPackages, findAddonPackage } from "./addons";
+export {
+  MAX_CUSTOM_ADDONS,
+  MAX_CUSTOM_SYNTAXES,
+  addCustomAddon,
+  createCustomAddonId,
+  customAddonAvailability,
+  customAddonPackage,
+  customSyntaxPattern,
+  customSyntaxSnippet,
+  customSyntaxWhere,
+  enabledCustomAddons,
+  findCustomAddon,
+  normalizeCustomAddon,
+  normalizeCustomAddons,
+  normalizeCustomSyntaxes,
+  removeCustomAddon,
+  toggleCustomAddon,
+  updateCustomAddon,
+  type CustomAddonInput,
+  type CustomAddonMutation
+} from "./customAddons";
+export {
+  addonNameFromFileName,
+  manifestFromPluginYaml,
+  parsePluginYaml,
+  readAddonJar,
+  type ParsedAddonJar,
+  type PluginManifest
+} from "./jarParser";
 export { addonSyntax, syntaxForAddon, type AddonSyntaxRule } from "./addonSyntax";
 export { addonSnippets, addonSnippetsFor, allAddonSnippets } from "./addonSnippets";
 export { coreSnippets } from "./snippets";
@@ -41,6 +71,7 @@ export { atLeast, compareVersions, expandWildcardVersion, isWildcardVersion } fr
 export {
   checkInGameVersionLabel,
   createDefaultEnvironment,
+  findEnvironmentAddon,
   getAddonAvailability,
   getCompatibleAddons,
   getCompatibleSkriptReleases,

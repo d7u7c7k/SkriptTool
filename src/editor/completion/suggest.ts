@@ -1,6 +1,11 @@
 import { findAddonPackage, getAddonAvailability, type EnvironmentConfig } from "../../catalog";
 import { addonSnippetsFor } from "../../catalog/addonSnippets";
 import { coreSnippets } from "../../catalog/snippets";
+import {
+  customSyntaxSnippet,
+  customSyntaxWhere,
+  enabledCustomAddons
+} from "../../catalog/customAddons";
 import { keywordSortText, keywordSpecs, type KeywordSpec } from "./keywords";
 import {
   inVersionRange,
@@ -250,6 +255,46 @@ function snippetCandidates(
   return candidates;
 }
 
+/**
+ * 사용자가 직접 추가한 커스텀 애드온의 지원 구문 후보.
+ * 카탈로그 애드온 스니펫보다 뒤(정렬 가중치 3400)에 두어, 같은 글자의 기본 문법이 있으면 그쪽이 이깁니다.
+ */
+function customAddonCandidates(
+  environment: EnvironmentConfig,
+  options: { where: "root" | "body"; indentText: string }
+): CompletionCandidate[] {
+  const candidates: CompletionCandidate[] = [];
+  for (const entry of enabledCustomAddons(environment)) {
+    for (const syntax of entry.syntaxes) {
+      if (customSyntaxWhere(syntax) !== options.where) {
+        continue;
+      }
+      const snippet = customSyntaxSnippet(syntax);
+      const others = entry.syntaxes.filter((item) => item !== syntax).slice(0, 5);
+      const documentation = [
+        `**${entry.name}** 커스텀 애드온의 지원 구문입니다.`,
+        "이 애드온을 프로젝트에 추가해 두었기 때문에 자동완성에 나옵니다. 실제 서버에서는 이 애드온의 `.jar`가 설치되어 있어야 동작합니다.",
+        ["```skript", snippet.label, "```"].join("\n"),
+        others.length > 0 ? `같은 애드온의 다른 구문\n${others.map((item) => `- \`${item}\``).join("\n")}` : ""
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      candidates.push({
+        label: snippet.label,
+        kind: "addon",
+        detail: `커스텀 · ${entry.name}${entry.version ? ` ${entry.version}` : ""}`,
+        documentation,
+        insertText: applyIndent(snippet.insert, options.indentText),
+        isSnippet: true,
+        replaceFromColumn: 1,
+        filterText: `${snippet.label} ${entry.name}`,
+        sortText: `3400${snippet.label.toLowerCase()}`
+      });
+    }
+  }
+  return candidates;
+}
+
 /** 기본 키워드·표현식 후보. 스니펫보다 뒤에 두므로 같은 라벨은 스니펫이 이깁니다. */
 function keywordCandidates(
   specs: KeywordSpec[],
@@ -467,6 +512,9 @@ export function buildCompletionCandidates(input: CompletionInput): CompletionCan
         ...snippetCandidates(addonSnippetsFor(addonId), { where, skriptVersion, environment, indentText }, addon.name)
       );
     }
+
+    // 사용자가 직접 추가한 커스텀 애드온의 지원 구문
+    candidates.push(...customAddonCandidates(environment, { where, indentText }));
   }
 
   // 줄 앞부분에 맞춰 스니펫이 줄 전체를 바꿔야 하면 그 시작 열로 맞춥니다.

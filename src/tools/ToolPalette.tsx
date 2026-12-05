@@ -44,7 +44,8 @@ const DECOR_LABELS: Array<{ value: DecorKind; label: string }> = [
   { value: "title", label: "타이틀 + 부제목" },
   { value: "actionbar", label: "액션바 안내" },
   { value: "bossbar", label: "보스바 (SkBee 필요)" },
-  { value: "sound", label: "효과음" }
+  { value: "sound", label: "효과음" },
+  { value: "nametag", label: "머리 위 이름표 (NameTag)" }
 ];
 
 function materialLabel(value: string): string {
@@ -489,7 +490,8 @@ export function ToolPalette({ open, onClose, onInsert, onStatus }: Props) {
                   </label>
                 )}
                 <p className="tool-note">
-                  색은 `&6`(금색), `&a`(초록), `&c`(빨강)처럼 문자열 안에 넣습니다. 보스바는 SkBee 확장이 필요합니다.
+                  색은 `&6`(금색), `&a`(초록), `&c`(빨강)처럼 문자열 안에 넣습니다. 보스바는 SkBee, 이름표는 SkriptTool
+                  NameTag 확장이 필요합니다.
                 </p>
               </>
             ) : null}

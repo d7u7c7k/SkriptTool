@@ -1,10 +1,12 @@
 import { addonPackages, findAddonPackage } from "./addons";
+import { customAddonAvailability } from "./customAddons";
 import { defaultMinecraftVersion, isSupportedMinecraftVersion, openYearLineMax } from "./minecraft";
 import { skriptReleases } from "./skript";
 import { compareVersions, expandWildcardVersion } from "./versions";
 import type {
   AddonAvailability,
   AddonPackage,
+  CustomAddonEntry,
   EnvironmentConfig,
   MinecraftVersion,
   SkriptRelease,
@@ -191,16 +193,18 @@ export function getAddonAvailability(
 /** 호환되는 애드온을 먼저, 비호환은 뒤로 정렬해 전부 돌려줍니다. */
 export function listAddonAvailability(
   minecraftVersion: MinecraftVersion,
-  skriptVersion: SkriptVersion
+  skriptVersion: SkriptVersion,
+  customAddons: CustomAddonEntry[] = []
 ): AddonAvailability[] {
-  return addonPackages
-    .map((addon) => getAddonAvailability(addon, minecraftVersion, skriptVersion))
-    .sort((left, right) => {
-      if (left.compatible !== right.compatible) {
-        return left.compatible ? -1 : 1;
-      }
-      return left.addon.name.localeCompare(right.addon.name);
-    });
+  const catalog = addonPackages.map((addon) => getAddonAvailability(addon, minecraftVersion, skriptVersion));
+  // 커스텀 애드온은 사용자가 "내 서버에서 돈다"고 알려 준 값이라 버전 판정 없이 호환으로 둡니다.
+  const custom = customAddons.map((entry) => customAddonAvailability(entry));
+  return [...catalog, ...custom].sort((left, right) => {
+    if (left.compatible !== right.compatible) {
+      return left.compatible ? -1 : 1;
+    }
+    return left.addon.name.localeCompare(right.addon.name);
+  });
 }
 
 export function getCompatibleAddons(
@@ -258,7 +262,7 @@ export function resolveEnvironmentOnMinecraftChange(
   const skriptVersion = getRecommendedSkriptVersion(minecraftVersion);
   const { kept, dropped } = pruneAddons(current.addons, minecraftVersion, skriptVersion);
   return {
-    environment: { minecraftVersion, skriptVersion, addons: kept },
+    environment: { ...current, minecraftVersion, skriptVersion, addons: kept },
     dropped
   };
 }
@@ -294,4 +298,23 @@ export function toggleAddon(
   }
 
   return { environment: { ...current, addons: [...current.addons, addonId] }, added: true };
+}
+
+/**
+ * 카탈로그·커스텀 애드온을 함께 다루는 조회. 카드·자동완성·진단이 이 함수를 씁니다.
+ * (커스텀 애드온은 AddonPackage 모양으로 바꿔 돌려줍니다.)
+ */
+export function findEnvironmentAddon(
+  environment: Pick<EnvironmentConfig, "customAddons"> | null | undefined,
+  id: string
+): AddonPackage | undefined {
+  const catalog = findAddonPackage(id);
+  if (catalog) {
+    return catalog;
+  }
+  const custom = (environment?.customAddons ?? []).find((entry) => entry.id === id);
+  if (!custom) {
+    return undefined;
+  }
+  return customAddonAvailability(custom).addon;
 }

@@ -21,7 +21,12 @@ export function setCompletionProject(environment: EnvironmentConfig | null) {
     ? {
         minecraftVersion: environment.minecraftVersion,
         skriptVersion: environment.skriptVersion,
-        addons: [...environment.addons]
+        addons: [...environment.addons],
+        // 커스텀 애드온의 지원 구문도 자동완성에 쓰이므로 함께 넘깁니다.
+        customAddons: (environment.customAddons ?? []).map((entry) => ({
+          ...entry,
+          syntaxes: [...entry.syntaxes]
+        }))
       }
     : null;
 }

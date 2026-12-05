@@ -1,9 +1,11 @@
 import {
+  addonPackages,
   findAddonPackage,
   getAddonAvailability,
   getCompatibleSkriptReleases,
   getRecommendedSkriptVersion,
   isSupportedMinecraftVersion,
+  normalizeCustomAddons,
   type EnvironmentConfig
 } from "../catalog";
 
@@ -13,6 +15,10 @@ import {
  *
  * 목록에 없는 26.n·"26.x"도 프로젝트 설정으로 저장될 수 있으므로
  * 단순 목록 포함 여부가 아니라 isSupportedMinecraftVersion 으로 판단합니다.
+ *
+ * 커스텀 애드온(customAddons)은 카탈로그에 없어도 사용자가 직접 추가한 값이므로
+ * 버전 판정 없이 살리되, 이름이 없는 항목·ID 가 겹치는 항목만 정리합니다.
+ * 예전 .skripttool.json 에는 이 키가 없으므로 그때는 빈 목록이 됩니다(하위 호환).
  */
 export function normalizeEnvironment(value: unknown): EnvironmentConfig | null {
   if (!value || typeof value !== "object") {
@@ -28,6 +34,11 @@ export function normalizeEnvironment(value: unknown): EnvironmentConfig | null {
     typeof candidate.skriptVersion === "string" && compatibleSkript.includes(candidate.skriptVersion)
       ? candidate.skriptVersion
       : getRecommendedSkriptVersion(minecraftVersion);
+
+  const customAddons = normalizeCustomAddons(
+    candidate.customAddons,
+    addonPackages.map((addon) => addon.id)
+  );
 
   const rawAddons = Array.isArray(candidate.addons) ? candidate.addons : [];
   const addons: string[] = [];
@@ -45,5 +56,5 @@ export function normalizeEnvironment(value: unknown): EnvironmentConfig | null {
     addons.push(raw);
   }
 
-  return { minecraftVersion, skriptVersion, addons };
+  return { minecraftVersion, skriptVersion, addons, customAddons };
 }

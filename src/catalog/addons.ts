@@ -31,6 +31,32 @@ import type { AddonPackage } from "./types";
  */
 export const addonPackages: AddonPackage[] = [
   {
+    id: "skripttool-nametag",
+    name: "SkriptTool NameTag",
+    description:
+      "SkriptTool이 직접 만든 자체 지원 플러그인입니다. 플레이어 머리 위 이름표(네임태그)를 문구·접두사·접미사로 꾸미고 숨기거나 되돌립니다.",
+    versions: ["1.0.0"],
+    inGameVersions: "1.19.4 ~ 26.4+",
+    category: "integration",
+    selfSupported: true,
+    sample: 'set nametag of player to "&6[왕] &f%player\'s name%"',
+    examples: [
+      'set nametag of player to "&6[왕] &f%player\'s name%"',
+      'set nametag prefix of player to "&6[길드] "',
+      'set nametag suffix of player to " &7신입"',
+      "reset nametag of player",
+      "hide nametag of player",
+      "show nametag of player",
+      "nametag of player"
+    ],
+    requires: ["Skript"],
+    compatibility: {
+      // 네임태그는 TextDisplay(1.19.4+)와 스코어보드 팀만 써서 1.19.4 이후 전부에서 동작합니다.
+      minecraft: { min: "1.19.4", max: openYearLineMax },
+      skript: { min: "2.7.3" }
+    }
+  },
+  {
     id: "skbee",
     name: "SkBee",
     description: "NBT, 스코어보드, 탭리스트, 보스바, 조합법 같은 최신 기능을 추가합니다. (3.26.0은 MC 26.1+, Skript 2.15+)",

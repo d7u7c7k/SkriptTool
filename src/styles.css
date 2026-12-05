@@ -3014,6 +3014,199 @@ kbd {
   white-space: nowrap;
 }
 
+.addon-footer-notice {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- custom addons ---------- */
+
+.addon-self {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.addon-cat.custom {
+  border-color: rgba(125, 211, 252, 0.45);
+  color: var(--tip);
+}
+
+.addon-legend-item.custom::before {
+  background: var(--tip);
+}
+
+.addon-row.custom {
+  border-style: dashed;
+}
+
+.addon-row.custom.installed {
+  border-style: solid;
+}
+
+.addon-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: 190px;
+}
+
+.addon-toggle.edit:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.addon-custom-source {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.addon-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.addon-custom-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  font-size: 10.5px;
+}
+
+.custom-addon-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.custom-addon-form-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.custom-addon-form-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.custom-addon-form-head .icon-btn {
+  margin-left: auto;
+}
+
+.custom-addon-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.custom-addon-hint code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--tip);
+  font-family: var(--editor-font);
+}
+
+.custom-addon-jar {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px dashed var(--accent-line);
+  border-radius: 7px;
+  color: var(--accent);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.custom-addon-jar:hover {
+  background: var(--accent-soft);
+}
+
+.custom-addon-jar input[type="file"] {
+  display: none;
+}
+
+.custom-addon-jar-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.custom-addon-grid {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 8px;
+}
+
+.custom-addon-form .field textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 11px;
+  line-height: 1.5;
+  outline: none;
+  resize: vertical;
+}
+
+.custom-addon-form .field textarea:focus {
+  border-color: var(--accent-line);
+}
+
+.custom-addon-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--warning);
+  font-size: 10.5px;
+}
+
+.custom-addon-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ghost-btn.primary {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.env-addon-pill.custom {
+  border: 1px dashed var(--accent-line);
+  background: transparent;
+  color: var(--tip);
+}
+
 /* ---------- environment summary / topbar additions ---------- */
 
 .env-addon-summary {

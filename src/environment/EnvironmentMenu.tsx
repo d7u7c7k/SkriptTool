@@ -1,6 +1,7 @@
 import { Blocks, Boxes, ChevronDown, Cpu } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
+  enabledCustomAddons,
   findAddonPackage,
   getCompatibleSkriptReleases,
   minecraftVersionGroups,
@@ -120,11 +121,13 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
 
           <div className="env-addon-head">
             <span>설치된 애드온</span>
-            <span className="env-hint">{environment.addons.length}개</span>
+            <span className="env-hint">{environment.addons.length + enabledCustomAddons(environment).length}개</span>
           </div>
 
           <div className="env-addon-summary">
-            {environment.addons.length === 0 && <span className="env-empty">설치된 애드온이 없습니다.</span>}
+            {environment.addons.length === 0 && enabledCustomAddons(environment).length === 0 && (
+              <span className="env-empty">설치된 애드온이 없습니다.</span>
+            )}
             {environment.addons.map((id) => {
               const addon = findAddonPackage(id);
               if (!addon) {
@@ -136,6 +139,11 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
                 </span>
               );
             })}
+            {enabledCustomAddons(environment).map((entry) => (
+              <span className="env-addon-pill custom" key={entry.id} title={entry.description || "직접 추가한 커스텀 애드온"}>
+                {entry.name}
+              </span>
+            ))}
           </div>
 
           <button className="ghost-btn env-open-addons" onClick={() => {

@@ -76,12 +76,21 @@ import {
   stripComment
 } from "../src/tutorial/validate";
 import {
+  addCustomAddon,
+  addonNameFromFileName,
   addonPackages,
+  addonSnippetsFor,
+  addonSyntax,
   checkInGameVersionLabel,
   compareVersions,
   createDefaultEnvironment,
+  customAddonPackage,
+  customSyntaxPattern,
+  customSyntaxSnippet,
+  enabledCustomAddons,
   expandWildcardVersion,
   findAddonPackage,
+  findEnvironmentAddon,
   getAddonAvailability,
   getCompatibleSkriptReleases,
   getRecommendedSkriptVersion,
@@ -89,14 +98,29 @@ import {
   inVersionSpec,
   isSupportedMinecraftVersion,
   latestMinecraftVersion,
+  manifestFromPluginYaml,
   minecraftVersionGroups,
   minecraftVersionOptionLabel,
   minecraftVersions,
+  normalizeCustomAddons,
+  normalizeCustomSyntaxes,
+  parsePluginYaml,
+  readAddonJar,
+  removeCustomAddon,
   resolveEnvironmentOnMinecraftChange,
   toggleAddon,
+  toggleCustomAddon,
+  updateCustomAddon,
   versionRangeLabel
 } from "../src/catalog";
 import { normalizeEnvironment } from "../src/environment/normalize";
+import {
+  buildProjectConfig,
+  environmentOf,
+  parseProjectConfig,
+  serializeProjectConfig
+} from "../src/project/config";
+import { strToU8, zipSync } from "fflate";
 import { analyzeDiagnostics } from "../src/diagnostics/analyze";
 import { keywordSpecs } from "../src/editor/completion/keywords";
 import { analyzeSkript, buildFlow, describeTarget, rolesLegend } from "../src/inspector/analyzeFlow";
@@ -1791,6 +1815,357 @@ section("21. Minecraft 26.x 전체 · 애드온 호환");
     "활성 애드온의 MC 상한이 27.0(26.x 라인 전체)으로 열려 있다",
     addonSource.includes("max: openYearLineMax") && !addonSource.includes('max: "26.4"')
   );
+}
+
+// ── 22. 커스텀 애드온 (v2.8) ──────────────────────────────────────────
+section("22. 커스텀 애드온");
+{
+  const customEntry = {
+    id: "custom-test-addon",
+    name: "테스트 확장",
+    version: "1.0.0",
+    description: "테스트용 커스텀 애드온",
+    syntaxes: ["set test thing of %player% to %string%", "reset test thing of %player%"],
+    source: "manual" as const,
+    enabled: true
+  };
+  const CUSTOM_ENV: EnvironmentConfig = { ...env("1.21.4", "2.10.0", []), customAddons: [customEntry] };
+  const CUSTOM_OFF: EnvironmentConfig = {
+    ...CUSTOM_ENV,
+    customAddons: [{ ...customEntry, enabled: false }]
+  };
+
+  // 22-1 하위 호환 · 정규화
+  const legacy = normalizeEnvironment({ minecraftVersion: "1.21.4", skriptVersion: "2.10.0", addons: [] });
+  check("예전 .skripttool.json(customAddons 없음)은 빈 커스텀 목록으로 읽는다", legacy !== null && (legacy.customAddons ?? []).length === 0);
+  const normalized = normalizeEnvironment({
+    minecraftVersion: "1.21.4",
+    skriptVersion: "2.10.0",
+    addons: [],
+    customAddons: [customEntry, { name: "" }, { name: "이름만 있는 애드온" }, customEntry]
+  });
+  check("이름 없는 커스텀 항목은 버린다", normalized?.customAddons?.length === 2, String(normalized?.customAddons?.length));
+  check(
+    "이름만 있는 항목은 기본 버전(1.0.0)과 켜짐 상태로 채운다",
+    normalized?.customAddons?.[1].version === "1.0.0" && normalized?.customAddons?.[1].enabled === true
+  );
+  check("같은 ID 가 두 번 나오면 하나만 남는다", new Set((normalized?.customAddons ?? []).map((entry) => entry.id)).size === 2);
+  const collided = normalizeCustomAddons([{ ...customEntry, id: "skbee" }], ["skbee"]);
+  check("카탈로그 ID 와 겹치는 커스텀 ID 는 새 ID 로 바꾼다", collided[0].id !== "skbee" && collided[0].id.startsWith("custom-"), collided[0].id);
+
+  // 22-2 지원 구문 정리
+  const syntaxes = normalizeCustomSyntaxes("set a of %player% to %string%\n\n# 주석\n  reset a of %player%  \nset a of %player% to %string%");
+  check("줄바꿈으로 적은 지원 구문을 정리한다", syntaxes.length === 2 && syntaxes[1] === "reset a of %player%", syntaxes.join(" / "));
+  check("지원 구문의 중복을 지운다", new Set(syntaxes).size === syntaxes.length);
+
+  // 22-3 추가·수정·삭제·토글 (순수 함수)
+  const added = addCustomAddon(env("1.21.4", "2.10.0", []), {
+    name: "SkriptTool-NameTag",
+    version: "1.0.0",
+    description: "이름표",
+    syntaxes: customEntry.syntaxes
+  });
+  check("커스텀 애드온을 추가하면 custom- ID 가 생긴다", Boolean(added.entry?.id.startsWith("custom-")), added.entry?.id);
+  check("추가는 켜진 상태로 들어간다", added.entry?.enabled === true && (added.environment.customAddons ?? []).length === 1);
+  const duplicate = addCustomAddon(added.environment, { name: "skripttool-nametag" });
+  check("같은 이름(대소문자 무시)은 두 번 추가하지 않는다", !duplicate.entry && Boolean(duplicate.blockedReason));
+  check("이름이 비면 추가하지 않는다", Boolean(addCustomAddon(env("1.21.4", "2.10.0", []), { name: "   " }).blockedReason));
+
+  const edited = updateCustomAddon(added.environment, added.entry!.id, {
+    name: "SkriptTool-NameTag",
+    version: "1.1.0",
+    syntaxes: "set nametag of %player% to %string%\nhide nametag of %player%"
+  });
+  check("수정은 ID 를 유지하고 값만 바꾼다", edited.entry?.id === added.entry?.id && edited.entry?.version === "1.1.0");
+  check("수정한 지원 구문이 반영된다", edited.environment.customAddons?.[0].syntaxes.length === 2);
+  check(
+    "수정에서 다른 커스텀 애드온과 이름이 겹치면 막는다",
+    Boolean(
+      updateCustomAddon(
+        { ...edited.environment, customAddons: [...(edited.environment.customAddons ?? []), { ...customEntry, id: "custom-other" }] },
+        edited.entry!.id,
+        { name: "테스트 확장" }
+      ).blockedReason
+    )
+  );
+
+  const toggledOff = toggleCustomAddon(edited.environment, edited.entry!.id);
+  check("토글은 켜진 애드온을 끈다", toggledOff.entry?.enabled === false);
+  const toggledOn = toggleCustomAddon(toggledOff.environment, edited.entry!.id);
+  check("다시 토글하면 켜진다", toggledOn.entry?.enabled === true);
+  const removed = removeCustomAddon(toggledOn.environment, edited.entry!.id);
+  check("삭제는 그 항목만 지운다", (removed.customAddons ?? []).length === 0);
+
+  // 22-4 카드 모양 · 자동완성 조각/패턴
+  const packageView = customAddonPackage(customEntry);
+  check("커스텀 애드온은 버전 판정 없이 카드로 보인다", packageView.compatibility === "all" && packageView.custom === true);
+  check("카드 대표 문법은 첫 지원 구문이다", packageView.sample === customEntry.syntaxes[0]);
+  check("카드에 지원 구문 예시가 모두 담긴다", packageView.examples?.length === customEntry.syntaxes.length);
+  check(
+    "커스텀 애드온은 환경 조회에서도 찾힌다",
+    findEnvironmentAddon(CUSTOM_ENV, customEntry.id)?.name === customEntry.name
+  );
+
+  const snippet = customSyntaxSnippet("set test thing of %player% to %string%");
+  check(
+    "지원 구문의 %...% 자리는 탭스톱이 된다",
+    snippet.insert === "set test thing of ${1:player} to ${2:메시지}",
+    snippet.insert
+  );
+  check("탭스톱이 없는 구문은 글자 그대로 쓴다", customSyntaxSnippet("reset test thing").insert === "reset test thing");
+  check(
+    "구문에 $ · } 가 있어도 스니펫이 깨지지 않는다",
+    customSyntaxSnippet('set x to {_a} of "$test"').insert.includes("\\$") &&
+      customSyntaxSnippet('set x to {_a} of "$test"').insert.includes("\\}")
+  );
+  const pattern = customSyntaxPattern("set test thing of %player% to %string%");
+  check("지원 구문은 진단 정규식으로 바뀐다", Boolean(pattern && pattern.test('set test thing of player to "x"')));
+  check("정규식은 관계없는 줄에 걸리지 않는다", Boolean(pattern && !pattern.test("send \"hi\" to player")));
+
+  // 22-5 에디터 자동완성
+  const bodyInput = { line: 16, column: 5, linePrefix: "  ", word: "", wordStartColumn: 3 };
+  const withCustom = buildCompletionCandidates(input({ environment: CUSTOM_ENV, ...bodyInput }));
+  const customCandidate = withCustom.find((candidate) => candidate.label === "set test thing of %player% to %string%");
+  check("켜 둔 커스텀 애드온의 구문이 자동완성에 나온다", Boolean(customCandidate));
+  check("커스텀 후보는 addon 종류이고 설명에 애드온 이름이 보인다", customCandidate?.kind === "addon" && customCandidate?.detail.includes("테스트 확장"));
+  check(
+    "탭스톱이 들어간 채로 삽입된다",
+    customCandidate?.insertText === "set test thing of ${1:player} to ${2:메시지}",
+    customCandidate?.insertText
+  );
+  const withCustomOff = buildCompletionCandidates(input({ environment: CUSTOM_OFF, ...bodyInput }));
+  check(
+    "꺼 둔 커스텀 애드온의 구문은 자동완성에서 빠진다",
+    !withCustomOff.some((candidate) => candidate.label === "set test thing of %player% to %string%")
+  );
+  check(
+    "커스텀 애드온이 없으면 그 구문도 없다",
+    !buildCompletionCandidates(input({ ...bodyInput })).some((candidate) => candidate.label.includes("test thing"))
+  );
+
+  // 22-6 진단
+  const disabledDiagnostics = analyzeDiagnostics('on join:\n  set test thing of player to "x"', { environment: CUSTOM_OFF });
+  check(
+    "꺼 둔 커스텀 애드온의 구문을 쓰면 노란줄로 알려 준다",
+    disabledDiagnostics.some(
+      (item) => item.severity === "warning" && item.message.includes("테스트 확장") && item.message.includes("커스텀")
+    ),
+    disabledDiagnostics.map((item) => item.message).join(" / ")
+  );
+  const enabledDiagnostics = analyzeDiagnostics('on join:\n  set test thing of player to "x"', { environment: CUSTOM_ENV });
+  check(
+    "켜 둔 커스텀 애드온의 구문에는 그 경고가 없다",
+    !enabledDiagnostics.some((item) => item.message.includes("커스텀 애드온 테스트 확장"))
+  );
+
+  // 22-7 .skripttool.json 저장·복원
+  const configText = serializeProjectConfig(buildProjectConfig("커스텀 프로젝트", CUSTOM_ENV));
+  const parsedJson = JSON.parse(configText) as { customAddons?: unknown[] };
+  check("커스텀 애드온이 .skripttool.json 에 저장된다", parsedJson.customAddons?.length === 1);
+  const plainText = serializeProjectConfig(buildProjectConfig("기본 프로젝트", env("1.21.4", "2.10.0", [])));
+  check("커스텀 애드온이 없으면 예전과 같은 형식으로 저장한다", !("customAddons" in (JSON.parse(plainText) as object)));
+  const reopened = parseProjectConfig(configText, "커스텀 프로젝트");
+  check("저장한 커스텀 애드온을 다시 열 수 있다", reopened.config.customAddons?.[0].name === "테스트 확장");
+  check("환경으로 넘길 때도 커스텀 목록이 유지된다", environmentOf(reopened.config).customAddons?.length === 1);
+  check("켜진 커스텀 애드온만 자동완성 대상으로 고른다", enabledCustomAddons(CUSTOM_OFF).length === 0 && enabledCustomAddons(CUSTOM_ENV).length === 1);
+
+  // 22-8 jar 파서
+  const samplePluginYml = [
+    "name: Test-Addon",
+    "version: 2.3.4",
+    "main: com.example.Test",
+    "api-version: '1.19'",
+    "description: |",
+    "  테스트 애드온입니다.",
+    "  두 번째 줄",
+    "commands:",
+    "  test:",
+    "    description: 테스트 명령",
+    "skripttool-syntaxes:",
+    "  - set test thing of %player% to %string%",
+    "  - reset test thing of %player%"
+  ].join("\n");
+  const jar = readAddonJar(
+    zipSync({
+      "plugin.yml": strToU8(samplePluginYml),
+      "com/example/Test.class": new Uint8Array([1, 2, 3])
+    })
+  );
+  check("jar 의 plugin.yml 을 읽는다", jar.ok && jar.manifest !== null);
+  check("jar 에서 이름·버전을 뽑는다", jar.manifest?.name === "Test-Addon" && jar.manifest?.version === "2.3.4");
+  check("블록 글(description: |)도 읽는다", jar.manifest?.description === "테스트 애드온입니다.\n두 번째 줄", JSON.stringify(jar.manifest?.description));
+  check("commands 키를 명령어 목록으로 읽는다", jar.manifest?.commands.join(",") === "test");
+  check("skripttool-syntaxes 를 지원 구문으로 읽는다", jar.manifest?.syntaxes.length === 2);
+  check("jar 에서 읽은 값은 source: jar 로 표시된다", jar.entry?.source === "jar" && jar.entry?.name === "Test-Addon");
+  check("jar 파일 목록을 함께 돌려준다", jar.fileNames.includes("plugin.yml"));
+
+  const paperJar = readAddonJar(zipSync({ "paper-plugin.yml": strToU8("name: PaperAddon\nversion: 3.0.0\n") }));
+  check("paper-plugin.yml 만 있는 jar 도 읽는다", paperJar.ok && paperJar.manifest?.sourceFile === "paper-plugin.yml");
+  check("plugin.yml 이 없으면 이유를 돌려준다", (() => {
+    const missing = readAddonJar(zipSync({ "readme.txt": strToU8("x") }));
+    return !missing.ok && Boolean(missing.error?.includes("plugin.yml"));
+  })());
+  const brokenJar = readAddonJar(new Uint8Array([1, 2, 3, 4]));
+  check("jar 가 아닌 파일은 열지 않고 이유를 돌려준다", !brokenJar.ok && Boolean(brokenJar.error));
+  check("plugin.yml 에 name 이 없으면 실패로 본다", manifestFromPluginYaml("version: 1.0", "plugin.yml") === null);
+  check("파일 이름으로 임시 애드온 이름을 만든다", addonNameFromFileName("Hello_World-1.0.jar") === "Hello World 1.0", addonNameFromFileName("Hello_World-1.0.jar"));
+  check("plugin.yml 파서가 목록 키를 배열로 읽는다", Array.isArray(parsePluginYaml(samplePluginYml)["skripttool-syntaxes"]));
+
+  // 22-9 UI 연결 (파일 수준 확인)
+  const addonManagerSource = fs.readFileSync(path.resolve(process.cwd(), "src/addons/AddonManager.tsx"), "utf8");
+  check("확장 패널에 커스텀 애드온 추가 버튼이 있다", addonManagerSource.includes("커스텀 애드온 추가"));
+  check("확장 패널이 .jar 파일 입력을 받는다", addonManagerSource.includes('accept=".jar'));
+  check("확장 패널이 jar 파서로 폼을 채운다", addonManagerSource.includes("readAddonJar"));
+  check(
+    "확장 패널이 커스텀 애드온을 포함해 목록을 만든다",
+    addonManagerSource.includes("environment.customAddons ?? []")
+  );
+  check("확장 패널에서 커스텀 애드온을 수정·삭제할 수 있다", addonManagerSource.includes("updateCustomAddon") && addonManagerSource.includes("removeCustomAddon"));
+  const styleSheet = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+  check("커스텀 애드온 입력칸 스타일이 있다", styleSheet.includes(".custom-addon-form") && styleSheet.includes(".custom-addon-jar"));
+  const environmentMenuSource = fs.readFileSync(path.resolve(process.cwd(), "src/environment/EnvironmentMenu.tsx"), "utf8");
+  check("환경 팝오버가 커스텀 애드온도 보여 준다", environmentMenuSource.includes("enabledCustomAddons"));
+}
+
+// ── 23. SkriptTool NameTag 자체 지원 애드온 (v2.8) ─────────────────────
+section("23. SkriptTool NameTag 자체 지원 애드온");
+{
+  const nametag = findAddonPackage("skripttool-nametag");
+  check("카탈로그에 skripttool-nametag 가 있다", Boolean(nametag));
+  check("이름이 SkriptTool NameTag 다", nametag?.name === "SkriptTool NameTag");
+  check("자체 지원 배지 값이 켜져 있다", nametag?.selfSupported === true);
+  check("버전은 1.0.0 이다", nametag?.versions[0] === "1.0.0");
+  check(
+    "1.19.4 ~ 26.x 전체 호환으로 표시된다",
+    Boolean(nametag) &&
+      nametag !== undefined &&
+      getAddonAvailability(nametag, "1.19.4", "2.7.3").compatible &&
+      getAddonAvailability(nametag, "26.4", "2.17.2").compatible &&
+      getAddonAvailability(nametag, "26.x", "2.17.2").compatible
+  );
+  check("인게임 지원 범위가 비어 있다", nametag?.inGameVersions === "1.19.4 ~ 26.4+");
+  check("인게임 표기가 호환 범위와 어긋나지 않는다", nametag ? checkInGameVersionLabel(nametag).ok : false);
+  check("인게임 표기에 26.x 포함 안내가 붙는다", nametag ? inGameVersionLabel(nametag).includes("26.x 포함") : false);
+  check("카드에 이름표 문법 예시 7개가 담긴다", nametag?.examples?.length === 7);
+
+  // 23-1 스니펫 7종
+  const snippets = addonSnippetsFor("skripttool-nametag");
+  check("이름표 스니펫이 7개 있다", snippets.length === 7, String(snippets.length));
+  check("모든 스니펫이 이 애드온 소속이다", snippets.every((snippet) => snippet.addon === "skripttool-nametag"));
+  const snippetLabels = snippets.map((snippet) => snippet.variants[0]?.label ?? "");
+  const expectedHeads = ["set nametag of", "set nametag prefix", "set nametag suffix", "reset nametag of", "hide nametag of", "show nametag of", "nametag of"];
+  const missingHead = expectedHeads.filter((head) => !snippetLabels.some((label) => label.startsWith(head)));
+  check("7개 문법이 모두 스니펫으로 있다", missingHead.length === 0, missingHead.join(", "));
+  check("이름표 스니펫 설명이 모두 30자 이상이다", snippets.every((snippet) => snippet.documentation.trim().length >= 30));
+
+  // 23-2 자동완성
+  const NAMETAG_ENV: EnvironmentConfig = env("1.21.4", "2.10.0", ["skripttool-nametag"]);
+  const bodyInput = { line: 16, column: 5, linePrefix: "  ", word: "", wordStartColumn: 3 };
+  const nametagCandidates = buildCompletionCandidates(input({ environment: NAMETAG_ENV, ...bodyInput })).filter(
+    (candidate) => candidate.kind === "addon" && candidate.detail.includes("SkriptTool NameTag")
+  );
+  check("이 애드온을 추가하면 이름표 후보 7개가 나온다", nametagCandidates.length === 7, String(nametagCandidates.length));
+  check(
+    "머리 위 이름표 설정 후보가 있다",
+    nametagCandidates.some((candidate) => candidate.label === "set nametag of player to ...")
+  );
+  check(
+    "이름표 숨기기/보이기 후보가 있다",
+    nametagCandidates.some((candidate) => candidate.label === "hide nametag of player") &&
+      nametagCandidates.some((candidate) => candidate.label === "show nametag of player")
+  );
+  check(
+    "추가하지 않으면 이름표 후보가 나오지 않는다",
+    !buildCompletionCandidates(input({ ...bodyInput })).some((candidate) => candidate.label.includes("nametag"))
+  );
+  check(
+    "26.4 환경에서도 이름표 후보가 나온다",
+    buildCompletionCandidates(
+      input({ environment: env("26.4", "2.17.2", ["skripttool-nametag"]), ...bodyInput })
+    ).some((candidate) => candidate.label === "set nametag of player to ...")
+  );
+
+  // 23-3 진단 규칙
+  check("이 애드온의 문법 규칙이 3개 있다", addonSyntax["skripttool-nametag"]?.length === 3);
+  const notInstalled = analyzeDiagnostics('on join:\n  set nametag of player to "&6[왕]"', {
+    environment: env("1.21.4", "2.10.0", [])
+  });
+  check(
+    "애드온 없이 이름표 문법을 쓰면 확장 안내가 뜬다",
+    notInstalled.some((item) => item.addonId === "skripttool-nametag" && item.severity === "warning"),
+    notInstalled.map((item) => `${item.message}`).join(" / ")
+  );
+  const installed = analyzeDiagnostics('on join:\n  set nametag of player to "&6[왕]"', {
+    environment: env("1.21.4", "2.10.0", ["skripttool-nametag"])
+  });
+  check("애드온을 추가하면 그 경고가 사라진다", !installed.some((item) => item.addonId === "skripttool-nametag"));
+
+  // 23-4 도구 팔레트 · 꾸미기 예시
+  const decor = buildDecorScript({ kind: "nametag", text: "&6[왕] &f%player's name%", seconds: 2 });
+  check("꾸미기 탭이 이름표 코드를 만든다", decor.includes('set nametag of player to "&6[왕] &f%player\'s name%"'));
+  check("이름표 예시에 초기화 코드가 함께 있다", decor.includes("reset nametag of player"));
+  check("이름표 예시가 필요한 확장을 알려 준다", decor.includes("SkriptTool NameTag"));
+  check("꾸미기 탭 설명에 이름표가 들어 있다", TOOL_TABS.find((tab) => tab.id === "decor")?.detail.includes("이름표") === true);
+
+  // 23-5 Java 플러그인 소스 (plugins/skripttool-nametag)
+  const pluginRoot = path.resolve(process.cwd(), "plugins/skripttool-nametag");
+  const readPluginFile = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.join(pluginRoot, relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const gradle = readPluginFile("build.gradle.kts");
+  const gradleProps = readPluginFile("gradle.properties");
+  const pluginYml = readPluginFile("src/main/resources/plugin.yml");
+  const pluginMain = readPluginFile("src/main/java/com/skripttool/nametag/SkriptNameTagPlugin.java");
+  const manager = readPluginFile("src/main/java/com/skripttool/nametag/NameTagManager.java");
+  const pluginReadme = readPluginFile("README.md");
+
+  check("Java 플러그인의 build.gradle.kts 가 있다", gradle.includes("paper-api") && gradle.includes("Skript"));
+  check("Gradle Kotlin DSL 이 Java 17 toolchain 을 쓴다", gradle.includes("toolchain") && gradle.includes("JavaLanguageVersion"));
+  check("gradle.properties 에 paper/skript 버전이 있다", gradleProps.includes("paperApi=") && gradleProps.includes("skriptApi="));
+  check("settings.gradle.kts 가 있다", readPluginFile("settings.gradle.kts").includes("rootProject.name"));
+  check("plugin.yml 에 플러그인 이름·버전·main 이 있다", pluginYml.includes("name: SkriptTool-NameTag") && pluginYml.includes("main: com.skripttool.nametag.SkriptNameTagPlugin"));
+  check("plugin.yml 이 Paper 1.19 이상을 대상으로 한다", pluginYml.includes("api-version: '1.19'"));
+  const pluginSyntaxes = parsePluginYaml(pluginYml)["skripttool-syntaxes"];
+  check("plugin.yml 에 SkriptTool 지원 구문 7개가 적혀 있다", Array.isArray(pluginSyntaxes) && pluginSyntaxes.length === 7, String(Array.isArray(pluginSyntaxes) ? pluginSyntaxes.length : "없음"));
+  const headOf = (syntax: string) => syntax.replace(/%[^%]+%/g, "").replace(/\s+/g, " ").trim().toLowerCase().split(" ").slice(0, 3).join(" ");
+  const pluginHeads = Array.isArray(pluginSyntaxes) ? pluginSyntaxes.map(headOf) : [];
+  check(
+    "plugin.yml 지원 구문이 카탈로그 스니펫과 같은 문법이다",
+    expectedHeads.every((head) => pluginHeads.includes(head)),
+    pluginHeads.join(" / ")
+  );
+  check(
+    "Java 메인 클래스가 Skript 문법을 직접 등록한다",
+    (pluginMain.match(/Skript\.registerEffect\(/g) ?? []).length === 6 && pluginMain.includes("Skript.registerExpression")
+  );
+  check("NameTagManager 가 TextDisplay 와 스코어보드 팀을 쓴다", manager.includes("TextDisplay") && manager.includes("Team.Option.NAME_TAG_VISIBILITY"));
+  check("NameTagManager 가 접속자에게 이름표를 다시 그린다", manager.includes("runTaskTimer") && manager.includes("verifyAll"));
+  check(
+    "Effect/Expression 클래스 7개가 있다",
+    [
+      "EffSetNameTag.java",
+      "EffSetNameTagPrefix.java",
+      "EffSetNameTagSuffix.java",
+      "EffResetNameTag.java",
+      "EffHideNameTag.java",
+      "EffShowNameTag.java",
+      "ExprNameTag.java"
+    ].every((file) => readPluginFile(`src/main/java/com/skripttool/nametag/skript/${file}`).includes("class "))
+  );
+  check(
+    "Effect 6개가 모두 Effect 를 상속한다",
+    ["EffSetNameTag", "EffSetNameTagPrefix", "EffSetNameTagSuffix", "EffResetNameTag", "EffHideNameTag", "EffShowNameTag"].every(
+      (name) => readPluginFile(`src/main/java/com/skripttool/nametag/skript/${name}.java`).includes("extends Effect")
+    )
+  );
+  check("Expression 이 SimpleExpression<String> 이다", readPluginFile("src/main/java/com/skripttool/nametag/skript/ExprNameTag.java").includes("extends SimpleExpression<String>"));
+  check("플러그인 README 에 빌드·설치 안내가 있다", pluginReadme.includes("gradle build") && pluginReadme.includes("plugins/"));
+  check("플러그인 README 에 SkriptTool 커스텀 애드온으로 불러오는 법이 있다", pluginReadme.includes("커스텀 애드온"));
+  check("config.yml 리소스가 있다", readPluginFile("src/main/resources/config.yml").includes("update-interval-ticks"));
 }
 
 console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);

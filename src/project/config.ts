@@ -1,6 +1,13 @@
-import { createDefaultEnvironment } from "../catalog";
+import { createDefaultEnvironment, type CustomAddonEntry } from "../catalog";
 import { normalizeEnvironment } from "../environment/normalize";
 import { PROJECT_CONFIG_VERSION, type ProjectConfig } from "./types";
+
+type EnvironmentLike = {
+  minecraftVersion: string;
+  skriptVersion: string;
+  addons: string[];
+  customAddons?: CustomAddonEntry[];
+};
 
 /** `.skripttool.json`은 사람이 읽을 수 있게 2칸 들여쓰기로 저장합니다. */
 export function serializeProjectConfig(config: ProjectConfig): string {
@@ -10,6 +17,10 @@ export function serializeProjectConfig(config: ProjectConfig): string {
     minecraftVersion: config.minecraftVersion,
     skriptVersion: config.skriptVersion,
     addons: [...config.addons],
+    // 커스텀 애드온이 있을 때만 적습니다. 없으면 예전 형식 그대로입니다.
+    ...(config.customAddons && config.customAddons.length > 0
+      ? { customAddons: config.customAddons.map((entry) => ({ ...entry, syntaxes: [...entry.syntaxes] })) }
+      : {}),
     createdAt: config.createdAt,
     updatedAt: config.updatedAt
   };
@@ -18,7 +29,7 @@ export function serializeProjectConfig(config: ProjectConfig): string {
 
 export function buildProjectConfig(
   name: string,
-  environment: { minecraftVersion: string; skriptVersion: string; addons: string[] },
+  environment: EnvironmentLike,
   options: { createdAt?: string } = {}
 ): ProjectConfig {
   const now = new Date().toISOString();
@@ -28,6 +39,9 @@ export function buildProjectConfig(
     minecraftVersion: environment.minecraftVersion,
     skriptVersion: environment.skriptVersion,
     addons: [...environment.addons],
+    ...(environment.customAddons && environment.customAddons.length > 0
+      ? { customAddons: environment.customAddons.map((entry) => ({ ...entry, syntaxes: [...entry.syntaxes] })) }
+      : {}),
     createdAt: options.createdAt ?? now,
     updatedAt: now
   };
@@ -60,6 +74,7 @@ export function parseProjectConfig(text: string | null, fallbackName: string): {
         minecraftVersion: environment.minecraftVersion,
         skriptVersion: environment.skriptVersion,
         addons: environment.addons,
+        customAddons: environment.customAddons,
         createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : undefined,
         updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : undefined
       },
@@ -70,14 +85,11 @@ export function parseProjectConfig(text: string | null, fallbackName: string): {
   }
 }
 
-export function environmentOf(config: ProjectConfig): {
-  minecraftVersion: string;
-  skriptVersion: string;
-  addons: string[];
-} {
+export function environmentOf(config: ProjectConfig): EnvironmentLike {
   return {
     minecraftVersion: config.minecraftVersion,
     skriptVersion: config.skriptVersion,
-    addons: [...config.addons]
+    addons: [...config.addons],
+    customAddons: (config.customAddons ?? []).map((entry) => ({ ...entry, syntaxes: [...entry.syntaxes] }))
   };
 }

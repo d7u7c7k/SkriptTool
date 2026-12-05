@@ -1,4 +1,5 @@
 import type { EnvironmentConfig } from "../catalog";
+import type { CustomAddonEntry } from "../catalog/types";
 import type { WorkspaceKind } from "../workspace/types";
 
 export type ProjectConfig = {
@@ -10,6 +11,8 @@ export type ProjectConfig = {
   skriptVersion: string;
   /** 설치된 애드온 ID 목록 */
   addons: string[];
+  /** 사용자가 직접 추가한 커스텀 애드온 (없는 예전 파일도 그대로 읽습니다) */
+  customAddons?: CustomAddonEntry[];
   createdAt?: string;
   updatedAt?: string;
 };

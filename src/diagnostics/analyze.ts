@@ -1,4 +1,11 @@
-import { activeLegacyRules, addonSyntax, atLeast, findAddonPackage, getAddonAvailability } from "../catalog";
+import {
+  activeLegacyRules,
+  addonSyntax,
+  atLeast,
+  customSyntaxPattern,
+  findAddonPackage,
+  getAddonAvailability
+} from "../catalog";
 import type { EnvironmentConfig } from "../catalog";
 import type { Diagnostic, DiagnosticCategory, DiagnosticSeverity } from "./types";
 
@@ -491,6 +498,26 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
             }
           );
         }
+      }
+    }
+
+    // 11-b. 꺼 둔 커스텀 애드온의 구문 → 노란줄 (켜면 자동완성에 나옵니다)
+    if (environment) {
+      for (const custom of environment.customAddons ?? []) {
+        if (custom.enabled !== false) {
+          continue;
+        }
+        const matched = custom.syntaxes.find((syntax) => {
+          const pattern = customSyntaxPattern(syntax);
+          return pattern ? pattern.test(matchingText) : false;
+        });
+        if (!matched) {
+          continue;
+        }
+        add(line, "warning", "addon", `\`${matched}\` 문법은 커스텀 애드온 ${custom.name}의 구문입니다.`, {
+          lineText: code,
+          tip: `확장(애드온) 관리에서 ${custom.name}을(를) 켜면 이 경고가 사라지고 자동완성에도 나옵니다. 실제 서버에는 이 애드온의 .jar가 설치되어 있어야 동작합니다.`
+        });
       }
     }
 

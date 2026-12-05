@@ -8,6 +8,101 @@ import type { SnippetDefinition } from "./snippetTypes";
  * 문서(detail·documentation)는 "이 확장이 없으면 이 문법이 동작하지 않는다"는 점까지 알려 주도록 씁니다.
  */
 export const addonSnippets: Record<string, SnippetDefinition[]> = {
+  "skripttool-nametag": [
+    {
+      id: "nametag-set",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "머리 위 이름표 문구",
+      order: 360,
+      documentation:
+        "플레이어 머리 위에 보이는 이름표 전체 문구를 정합니다. `&6` 같은 색상 코드와 `%player's name%` 같은 표현식을 문자열 안에 쓸 수 있습니다.\n\n이 문법은 SkriptTool NameTag 플러그인(자체 지원)이 서버에 설치되어 있을 때만 동작합니다. 이름표를 되돌리려면 `reset nametag of player`를 쓰세요.",
+      variants: [
+        {
+          label: "set nametag of player to ...",
+          insert: "set nametag of ${1:player} to \"${2:&6[칭호] &f%player's name%}\""
+        }
+      ]
+    },
+    {
+      id: "nametag-prefix",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "이름표 접두사",
+      order: 361,
+      documentation:
+        "이름표의 이름 앞에 붙는 칭호·직책을 정합니다. 접두사만 바꾸면 플레이어 이름은 그대로 두고 앞쪽만 꾸밀 수 있습니다.\n\n`set nametag of player to ...`로 전체 문구를 정한 뒤에는 그 문구 앞에 붙습니다.",
+      variants: [
+        {
+          label: "set nametag prefix of player to ...",
+          insert: "set nametag prefix of ${1:player} to \"${2:&6[왕] }\""
+        }
+      ]
+    },
+    {
+      id: "nametag-suffix",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "이름표 접미사",
+      order: 362,
+      documentation:
+        "이름표의 이름 뒤에 붙는 문구를 정합니다. 길드명·직업·레벨처럼 이름 뒤에 붙는 표시에 씁니다.\n\n접두사와 접미사는 따로 저장되므로 하나만 지우고 싶을 때는 그 자리에 빈 문자열 `\"\"`을 넣으세요.",
+      variants: [
+        {
+          label: "set nametag suffix of player to ...",
+          insert: "set nametag suffix of ${1:player} to \"${2: &7신입}\""
+        }
+      ]
+    },
+    {
+      id: "nametag-reset",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "이름표 초기화",
+      order: 363,
+      documentation:
+        "직접 정한 이름표 문구·접두사·접미사를 모두 지우고 원래 플레이어 이름으로 돌립니다. 이벤트가 끝나거나 권한이 바뀌었을 때 되돌리는 용도로 씁니다.\n\n숨겨 둔 이름표도 함께 다시 보이게 됩니다.",
+      variants: [{ label: "reset nametag of player", insert: "reset nametag of ${1:player}" }]
+    },
+    {
+      id: "nametag-hide",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "이름표 숨기기",
+      order: 364,
+      documentation:
+        "플레이어 머리 위 이름표를 숨깁니다. 숨기는 동안에는 다른 플레이어에게 그 플레이어의 이름이 보이지 않습니다.\n\n`show nametag of player`로 다시 보이게 할 수 있고, 숨긴 상태에서도 문구는 저장되어 있습니다.",
+      variants: [{ label: "hide nametag of player", insert: "hide nametag of ${1:player}" }]
+    },
+    {
+      id: "nametag-show",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "이름표 보이기",
+      order: 365,
+      documentation:
+        "`hide nametag of player`로 숨긴 이름표를 다시 보이게 합니다. 저장해 둔 문구·접두사·접미사가 그대로 돌아옵니다.\n\n숨기기 전에 정한 문구가 없으면 원래 플레이어 이름이 보입니다.",
+      variants: [{ label: "show nametag of player", insert: "show nametag of ${1:player}" }]
+    },
+    {
+      id: "nametag-expression",
+      addon: "skripttool-nametag",
+      group: "effect",
+      where: "body",
+      summary: "현재 이름표 문구",
+      order: 366,
+      documentation:
+        "지금 설정된 이름표 문구(접두사 + 문구 + 접미사)를 값으로 읽습니다. 조건으로 비교하거나 다른 곳에 출력할 때 씁니다.\n\n아직 문구를 정하지 않았으면 플레이어 이름이 나옵니다.",
+      variants: [{ label: "nametag of player", insert: "nametag of ${1:player}" }]
+    }
+  ],
+
   skbee: [
     {
       id: "skbee-nbt",

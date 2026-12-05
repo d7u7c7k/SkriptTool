@@ -236,7 +236,7 @@ export function buildEventScript(spec: EventSpec): string {
   return `${event}\n${body}\n`;
 }
 
-export type DecorKind = "title" | "actionbar" | "bossbar" | "sound";
+export type DecorKind = "title" | "actionbar" | "bossbar" | "sound" | "nametag";
 
 export type DecorSpec = {
   kind: DecorKind;
@@ -265,6 +265,15 @@ export function buildDecorScript(spec: DecorSpec): string {
       `hide bossbar "${text}" from player`
     ].join("\n") + "\n";
   }
+  if (spec.kind === "nametag") {
+    // 자체 지원 플러그인(SkriptTool NameTag)이 있어야 도는 문법입니다.
+    return [
+      `# 주의: 머리 위 이름표 문법은 SkriptTool NameTag 확장(자체 지원)이 있어야 동작합니다.`,
+      `set nametag of player to "${text}"`,
+      `wait ${seconds} seconds`,
+      `reset nametag of player`
+    ].join("\n") + "\n";
+  }
   return `play sound "entity.player.levelup" with volume 1 at player\n`;
 }
 
@@ -275,5 +284,5 @@ export const TOOL_TABS: Array<{ id: ToolTab; label: string; detail: string }> = 
   { id: "shop", label: "상점 · GUI 빌더", detail: "슬롯을 눌러 아이템·가격·동작을 배치하고 코드를 한 번에 만듭니다." },
   { id: "command", label: "명령어 빌더", detail: "이름·설명·권한·메시지만 골라 command 블록을 만듭니다." },
   { id: "event", label: "이벤트 스타터", detail: "이벤트와 기본 동작을 골라 첫 블록을 만듭니다." },
-  { id: "decor", label: "꾸미기", detail: "타이틀·액션바·보스바·사운드 코드를 만듭니다." }
+  { id: "decor", label: "꾸미기", detail: "타이틀·액션바·보스바·사운드·머리 위 이름표 코드를 만듭니다." }
 ];

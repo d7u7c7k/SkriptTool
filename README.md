@@ -42,11 +42,37 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 새 프로젝트는 `main.sk`와 이 파일을 함께 만들고, 버전이나 애드온이 바뀔 때마다 즉시 다시 저장합니다.
 설정이 없는 폴더를 열면 기본값으로 열고 `.skripttool.json`을 새로 저장합니다.
 
+커스텀 애드온을 추가하면 `customAddons`가 함께 저장됩니다. 이 키가 없는 예전 파일도 그대로 열립니다.
+
+```json
+{
+  "configVersion": 1,
+  "name": "네임태그 서버",
+  "minecraftVersion": "1.21.4",
+  "skriptVersion": "2.10.0",
+  "addons": ["skripttool-nametag"],
+  "customAddons": [
+    {
+      "id": "custom-skripttool-nametag",
+      "name": "SkriptTool-NameTag",
+      "version": "1.0.0",
+      "description": "플레이어 머리 위 이름표를 바꿉니다.",
+      "syntaxes": ["set nametag of %player% to %string%"],
+      "source": "jar",
+      "enabled": true
+    }
+  ],
+  "createdAt": "2026-12-05T02:00:00.000Z",
+  "updatedAt": "2026-12-05T02:00:00.000Z"
+}
+```
+
 ### 확장(애드온) 관리 (Ctrl/Cmd+E)
 - 현재 프로젝트의 MC/Skript 버전과 호환되는 애드온만 추가할 수 있습니다. 비호환 애드온은 사유(지원 버전 범위)와 함께 흐리게 표시됩니다.
 - 추가/제거는 즉시 `.skripttool.json`에 반영되고, 진단·자동완성·Monaco 빠른 수정이 같은 순간에 갱신됩니다.
 - 모든 애드온 카드(새 프로젝트 모달 포함)에 **인게임 지원 버전** 배지(`인게임 MC 1.19.4 ~ 26.4+`)를 항상 표시합니다. 호환/비호환 모두 보입니다. 끝의 `+`는 그 드롭 이후의 26.x까지 지원한다는 뜻입니다.
 - `skript-yaml`처럼 구버전 MC와 최신 MC를 같은 버전으로 커버하는 애드온에는 **`구버전~최신 지원`** 배지와 "같은 버전 하나로 구버전 MC 1.8 서버부터 최신 MC 26.4 서버까지 쓸 수 있습니다" 안내를 함께 보여 줍니다.
+- **커스텀 애드온** — 카탈로그에 없는 애드온은 **커스텀 애드온 추가**로 직접 붙입니다. `.jar` 파일을 불러오면 안의 `plugin.yml`(또는 `paper-plugin.yml`)에서 이름·버전·설명·지원 구문(`skripttool-syntaxes`)을 읽어 채우고, 손으로 입력할 수도 있습니다. 커스텀 애드온은 카탈로그 애드온처럼 **켜기/끄기·수정·삭제**할 수 있고, 켜 둔 애드온의 지원 구문은 자동완성 후보가 됩니다.
 
 ### 공용 마크 리소스 라이브러리 (v2.3)
 인게임 마크의 아이템·블록 텍스처를 **앱 공용 데이터 폴더에 버전별로 한 번만** 풀어 두고 모든 프로젝트가 재사용합니다. 프로젝트 폴더에는 아무것도 복사하지 않습니다.
@@ -99,6 +125,14 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 4. **활성 애드온 10종 26.x 전체 호환** — SkBee, skript-gui, skript-reflect, skript-yaml, skript-db, Skript-Placeholders, Skript-Packet, Skript-Advancements, **DiSky(신규)**, SkQuery의 MC 상한을 `27.0`(26 라인 전체)으로 열었습니다. 26.1~26.4는 물론 `26.x`, `26.5`에서도 호환으로 표시되고, 인게임 표기도 `1.19.4 ~ 26.4+`처럼 범위와 맞췄습니다.
 5. **구형 애드온은 그대로 차단** — TuSKe·Skellet·SkRayFall(`category: legacy`)은 마지막으로 동작한 판에서 끊어 26.x 어디에서도 추가되지 않습니다. 인게임 표기와 호환 범위가 어긋나는 애드온이 없는지 검증에서 확인합니다.
 6. **카탈로그 정확도** — skript-db 2.0.0(1.21~26.3, Skript 2.14+), SkQuery 4.4.0, DiSky 5.0.0-b1(Skript 2.16.1+), skript-yaml 1.7.2, Skript-Placeholders 1.7.1, Skript-Advancements 1.6.3, Skript-Packet 3.0.0, skript-gui 1.4.0으로 최신 릴리스를 맞췄습니다.
+
+## v2.8 — 커스텀 애드온 · 자체 지원 NameTag 플러그인
+
+1. **커스텀 애드온** — 카탈로그 밖의 애드온을 확장 패널에서 직접 추가합니다. **`.jar` 불러오기**는 `fflate`로 ZIP을 열어 `plugin.yml`/`paper-plugin.yml`의 `name`·`version`·`description`·`commands`·`skripttool-syntaxes`를 읽습니다. 브라우저 파일 선택과 Electron 모두 같은 경로로 동작하고, 이름·버전·설명·지원 구문을 손으로 입력할 수도 있습니다.
+2. **커스텀 애드온 저장·정규화** — `EnvironmentConfig.customAddons`(id·name·version·description·syntaxes·source·enabled)로 저장하고 `.skripttool.json`에 함께 기록합니다. 이 키가 없는 예전 파일은 빈 목록으로 읽어 그대로 열립니다. 추가·수정·삭제·토글은 순수 함수라 UI 없이도 검증합니다.
+3. **자동완성·진단 연동** — 켜 둔 커스텀 애드온의 `syntaxes`가 에디터 자동완성 후보가 되고, `%player%`·`%string%` 자리는 탭으로 넘길 수 있는 칸으로 바뀝니다. 꺼 둔 커스텀 애드온의 구문을 쓰면 노란줄로 알려 줍니다.
+4. **SkriptTool NameTag (자체 지원)** — 플레이어 머리 위 이름표를 바꾸는 자체 지원 플러그인을 카탈로그에 넣고 `1.19.4 ~ 26.4+` 전체 호환으로 표시했습니다. `set nametag of/prefix/suffix`, `reset`, `hide`, `show`, `nametag of` 7개 문법의 스니펫·자동완성·진단 규칙을 제공하고, 도구 팔레트 **꾸미기** 탭에 **머리 위 이름표** 예시를 추가했습니다.
+5. **실제 서버용 Java 플러그인 소스** — `plugins/skripttool-nametag/`에 Paper + Skript 애드온 프로젝트(Gradle Kotlin DSL, `plugin.yml`, TextDisplay + 스코어보드 팀 매니저, Skript Effect/Expression 7종, README)를 넣었습니다. PC에서 `gradle build`로 `.jar`를 만들어 서버에 넣거나, 그 jar를 SkriptTool 커스텀 애드온으로 불러와 테스트할 수 있습니다.
 
 ## 실행
 
@@ -163,9 +197,11 @@ src/
   editor/                  Monaco 에디터 래퍼(마커/테마 연동)
   settings/                테마·에디터 설정 화면, 공용 마크 리소스 라이브러리 섹션
   environment/             MC / Skript 버전 선택 팝오버
-  catalog/                 버전·애드온 카탈로그, 호환성 판정, 코어/애드온 스니펫과 애드온·구버전 문법 패턴
+  catalog/                 버전·애드온 카탈로그, 호환성 판정, 커스텀 애드온(jar 파서 포함), 코어/애드온 스니펫과 애드온·구버전 문법 패턴
   editor/completion/       자동완성 후보 조합과 파일·트리거 문맥에서 이름 추출(Monaco 비의존 순수 로직)
   skriptLanguage.ts        Skript 문법 하이라이트, 자동완성, hover, 확장 빠른 수정
+plugins/
+  skripttool-nametag/      자체 지원 NameTag 플러그인 Java 소스(Gradle 빌드, README)
 scripts/
   verify-completion.ts     자동완성·스니펫 검증 스크립트
 ```

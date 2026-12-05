@@ -1,0 +1,31 @@
+name: SkriptTool-NameTag
+version: '${version}'
+main: com.skripttool.nametag.SkriptNameTagPlugin
+api-version: '1.19'
+description: SkriptTool 자체 지원 네임태그 플러그인 - 플레이어 머리 위 이름표를 Skript로 바꿉니다.
+author: RaahooWorld
+website: https://github.com/d7u7c7k/SkriptTool
+softdepend:
+  - Skript
+commands:
+  skripttoolnametag:
+    description: SkriptTool-NameTag 상태를 확인하고 다시 불러옵니다.
+    usage: /skripttoolnametag <status|reload>
+    permission: skripttool.nametag.admin
+    aliases:
+      - stnt
+permissions:
+  skripttool.nametag.admin:
+    description: SkriptTool-NameTag 관리 권한
+    default: op
+# SkriptTool 에디터가 .jar 를 커스텀 애드온으로 추가할 때 읽는 목록입니다.
+# (서버의 Bukkit 은 이 키를 무시합니다. SkriptTool 로 커스텀 애드온을 추가하면
+#  아래 구문이 에디터 자동완성 후보가 됩니다.)
+skripttool-syntaxes:
+  - set nametag of %player% to %string%
+  - set nametag prefix of %player% to %string%
+  - set nametag suffix of %player% to %string%
+  - reset nametag of %player%
+  - hide nametag of %player%
+  - show nametag of %player%
+  - nametag of %player%

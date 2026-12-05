@@ -44,6 +44,10 @@ export type AddonPackage = {
   description: string;
   versions: string[];
   compatibility: AddonCompatibility;
+  /** SkriptTool이 직접 만들고 지원하는 자체 지원 플러그인인지 (카드에 "자체 지원" 배지) */
+  selfSupported?: boolean;
+  /** 사용자가 직접 추가한 커스텀 애드온인지 (카드에 "커스텀" 배지) */
+  custom?: boolean;
   /**
    * 인게임(실제 서버)에서 이 애드온이 동작하는 Minecraft 버전 범위입니다.
    * 표시용 문자열이라 "1.20.4 ~ 26.3"처럼 적고, compatibility 의 범위와 어긋나지 않게 맞춥니다.
@@ -56,8 +60,29 @@ export type AddonPackage = {
   category: AddonCategory;
   /** 확장 패널에 보여 줄 대표 문법 한 줄 */
   sample?: string;
+  /** 확장 패널에 함께 보여 줄 문법 예시 (자체 지원·커스텀 애드온) */
+  examples?: string[];
   /** 이 애드온과 함께 설치해야 하는 플러그인 */
   requires?: string[];
+};
+
+/**
+ * 사용자가 직접 추가한 애드온 하나.
+ * 카탈로그에 없는 개인·서드파티 애드온을 프로젝트에 붙이고, 그 지원 구문을 자동완성에 넣을 때 씁니다.
+ * .jar의 plugin.yml 에서 읽거나(manual/jar) 확장 패널에서 손으로 입력합니다.
+ */
+export type CustomAddonEntry = {
+  /** 카탈로그 ID와 겹치지 않는 "custom-..." 형태의 ID */
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  /** 지원 구문 목록 (예: "set nametag of %player% to %string%") */
+  syntaxes: string[];
+  /** 어디서 추가했는지: 손으로 입력(manual) 또는 .jar에서 읽음(jar) */
+  source?: "manual" | "jar";
+  /** 자동완성·진단에 쓸지 여부. 값이 없으면 켜진 것으로 봅니다. */
+  enabled?: boolean;
 };
 
 /** 프로젝트 환경(.skripttool.json)에 저장되는 값. 애드온은 카탈로그 ID 목록입니다. */
@@ -65,6 +90,11 @@ export type EnvironmentConfig = {
   minecraftVersion: MinecraftVersion;
   skriptVersion: SkriptVersion;
   addons: string[];
+  /**
+   * 사용자가 직접 추가한 애드온. 예전 .skripttool.json에는 없으므로 비어 있을 수 있습니다.
+   * (하위 호환: 없으면 빈 목록으로 읽습니다.)
+   */
+  customAddons?: CustomAddonEntry[];
 };
 
 /** 현재 MC/Skript 조합에서의 애드온 상태. 비호환이면 이유를 함께 돌려줍니다. */
@@ -73,4 +103,6 @@ export type AddonAvailability = {
   compatible: boolean;
   reasons: string[];
   latestVersion: string;
+  /** 커스텀 애드온이면 원본 항목 (편집·삭제·토글에 씁니다) */
+  custom?: CustomAddonEntry;
 };

@@ -16,6 +16,28 @@ export type AddonSyntaxRule = {
 };
 
 export const addonSyntax: Record<string, AddonSyntaxRule[]> = {
+  "skripttool-nametag": [
+    {
+      id: "nametag-set",
+      sample: "set nametag of player to \"...\"",
+      pattern: /\bset\s+name[ ]?tag\b/i,
+      documentation:
+        "머리 위 이름표 문구를 정합니다. `&` 색상 코드와 `%player's name%` 같은 표현식을 문자열 안에 쓸 수 있습니다. 되돌리기는 `reset nametag of player` 입니다."
+    },
+    {
+      id: "nametag-show-hide",
+      sample: "hide nametag of player",
+      pattern: /\b(?:hide|show|reset)\s+name[ ]?tag\b/i,
+      documentation:
+        "이름표를 숨기거나 다시 보이게 하고, 직접 정한 문구를 지워 원래 이름으로 돌립니다."
+    },
+    {
+      id: "nametag-expression",
+      sample: "nametag of player",
+      pattern: /\bname[ ]?tag (?:of|text of)\b/i,
+      documentation: "지금 설정된 이름표 문구를 값으로 읽습니다. 아직 정하지 않았으면 플레이어 이름이 나옵니다."
+    }
+  ],
   skbee: [
     { id: "skbee-nbt", sample: "nbt of player", pattern: /\bnbt (?:of|from)\b/i, detail: "NBT 값은 SkBee의 표현식입니다.", documentation: "`nbt of 대상`은 그 대상에 붙은 원본 태그를 읽습니다. 아이템·엔티티의 세부 값을 다룰 때 쓰고, 보통은 Skript 기본 문법으로 충분합니다." },
     { id: "skbee-set-nbt", sample: "set nbt of player to ...", pattern: /\b(?:set|add|remove)\s+nbt\b/i, documentation: "NBT를 직접 쓰면 되돌리기 어렵습니다. 시험 서버에서 먼저 확인하고, 가능하면 기본 문법이나 SkBee의 전용 표현식을 쓰세요." },
