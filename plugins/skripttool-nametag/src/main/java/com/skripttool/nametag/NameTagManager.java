@@ -95,6 +95,20 @@ public final class NameTagManager {
         displays.clear();
     }
 
+    /**
+     * 지금까지 정해 둔 이름표 설정의 사본. 설정 파일을 다시 읽을 때
+     * 새 NameTagManager 로 옮겨 적어, /skripttoolnametag reload 로 이름표가 사라지지 않게 합니다.
+     */
+    @NotNull
+    public Map<UUID, NameTagData> snapshotData() {
+        return new java.util.HashMap<>(data);
+    }
+
+    /** snapshotData 로 받은 설정을 그대로 되살립니다. */
+    public void restoreData(@NotNull Map<UUID, NameTagData> saved) {
+        data.putAll(saved);
+    }
+
     /* ── Skript 문법이 부르는 공개 메서드 ───────────────────────────────── */
 
     /** 이름표 전체 문구를 정합니다. */
@@ -127,7 +141,11 @@ public final class NameTagManager {
         Player online = onlineOf(target);
         if (online != null) {
             cleanup(online.getUniqueId(), online.getName());
+            return;
         }
+        // 오프라인일 때는 팀에 남은 이름을 지울 수 없으므로 팀 자체를 없앱니다.
+        // (팀을 남기면 다시 접속했을 때 바닐라 이름표가 계속 숨겨집니다)
+        unregisterTeam(teams.remove(target.getUniqueId()));
     }
 
     /** 이름표를 숨깁니다. 문구는 저장해 두었다가 show 로 되돌립니다. */
@@ -135,9 +153,12 @@ public final class NameTagManager {
         NameTagData entry = dataOf(target);
         entry.setHidden(true);
         Player online = onlineOf(target);
-        if (online != null) {
-            removeDisplay(online.getUniqueId());
+        if (online == null) {
+            return;
         }
+        removeDisplay(online.getUniqueId());
+        // 바닐라 이름표도 함께 숨겨야 합니다. (표시 엔티티만 지우면 원래 이름이 그대로 보입니다)
+        ensureTeam(online);
     }
 
     /** 숨긴 이름표를 다시 보이게 합니다. */

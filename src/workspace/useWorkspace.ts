@@ -116,31 +116,49 @@ export function useWorkspace(onStatus: (message: string) => void) {
     }
   }, []);
 
-  /** 새 프로젝트/폴더로 전환합니다. 이전 프로젝트의 탭은 모두 닫습니다. */
-  const loadWorkspace = useCallback(async (next: WorkspaceState, preferredRelativePath?: string | null) => {
-    const file =
-      (preferredRelativePath ? findFileByRelativePath(next.tree, preferredRelativePath) : undefined) ?? firstFile(next.tree);
-    setWorkspace(next);
-    if (!file) {
+  /**
+   * 새 프로젝트/폴더로 전환합니다. 이전 프로젝트의 탭은 모두 닫습니다.
+   *
+   * - 전환 직전에 편집 중이던 내용을 드래프트로 남겨, 1.2초 디바운스가 끝나기 전에
+   *   다른 프로젝트를 열어도 마지막 입력을 잃지 않습니다.
+   * - 읽기에 실패해도 이전 프로젝트의 탭이 새 워크스페이스에 남지 않게, 탭을 먼저 비웁니다.
+   *   (남아 있으면 새 프로젝트에서 저장을 눌렀을 때 이전 프로젝트 파일에 쓰이게 됩니다.)
+   */
+  const loadWorkspace = useCallback(
+    async (next: WorkspaceState, preferredRelativePath?: string | null) => {
+      flushDrafts();
+      const file =
+        (preferredRelativePath ? findFileByRelativePath(next.tree, preferredRelativePath) : undefined) ??
+        firstFile(next.tree);
+      setWorkspace(next);
       setTabs([]);
       setActivePath(null);
-      return null;
-    }
-    const content = await readWorkspaceFile(next, file.path);
-    setTabs([
-      {
-        path: file.path,
-        name: file.name,
-        relativePath: file.relativePath,
-        content,
-        savedContent: content
+      setPendingRestore(null);
+      if (!file) {
+        return null;
       }
-    ]);
-    setActivePath(file.path);
-    setPendingRestore(null);
-    checkDraft(next, file, content);
-    return file;
-  }, [checkDraft]);
+      let content: string;
+      try {
+        content = await readWorkspaceFile(next, file.path);
+      } catch (error) {
+        onStatus(`열기 실패: ${describeError(error)}`);
+        return file;
+      }
+      setTabs([
+        {
+          path: file.path,
+          name: file.name,
+          relativePath: file.relativePath,
+          content,
+          savedContent: content
+        }
+      ]);
+      setActivePath(file.path);
+      checkDraft(next, file, content);
+      return file;
+    },
+    [checkDraft, flushDrafts, onStatus]
+  );
 
   const closeWorkspace = useCallback(() => {
     flushDrafts();
@@ -268,6 +286,14 @@ export function useWorkspace(onStatus: (message: string) => void) {
       if (!result) {
         return;
       }
+      // 다른 이름으로 저장하면 파일 위치가 바뀌므로, 리로드(sk reload)가 가리킬 이름도
+      // 새 파일 기준으로 맞춥니다. (예전 파일 이름이 남으면 엉뚱한 스크립트를 리로드합니다)
+      const rootPath = workspace.root.path;
+      const relativePath =
+        result.relativePath ??
+        (result.path.startsWith(`${rootPath}/`) || result.path.startsWith(`${rootPath}\\`)
+          ? result.path.slice(rootPath.length + 1).replace(/\\/g, "/")
+          : result.name);
       setTabs((previous) =>
         previous.map((item) =>
           item.path === tab.path
@@ -275,7 +301,7 @@ export function useWorkspace(onStatus: (message: string) => void) {
                 ...item,
                 path: result.path,
                 name: result.name,
-                relativePath: result.relativePath ?? item.relativePath,
+                relativePath,
                 savedContent: item.content
               }
             : item

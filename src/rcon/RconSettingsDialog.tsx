@@ -92,8 +92,23 @@ export function RconSettingsDialog({ open, config, workspace, onClose, onConfigC
   }
 
   const parsedPort = Number.parseInt(port, 10);
-  const nextConfig = defaultRconConfig({ host, port: Number.isFinite(parsedPort) ? parsedPort : undefined });
+  const portValid = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535;
+  const hostValid = host.trim().length > 0 && !/[\s/\\]/.test(host.trim());
+  const nextConfig = defaultRconConfig({ host, port: portValid ? parsedPort : undefined });
   const guide = serverPropertiesGuide(serverInfo);
+  /**
+   * 저장·테스트 전에 입력값을 확인합니다. 값이 틀리면 기본값(127.0.0.1:25575)으로
+   * 조용히 바꾸어 저장하지 않고, 무엇을 고쳐야 하는지 알려 줍니다.
+   */
+  const validateInput = (): string | null => {
+    if (!hostValid) {
+      return "호스트를 입력해 주세요. (예: 127.0.0.1 또는 play.example.com)";
+    }
+    if (!portValid) {
+      return "포트는 1~65535 사이 숫자여야 합니다. (기본 25575)";
+    }
+    return null;
+  };
 
   const applyConfig = () => {
     onConfigChange(nextConfig);
@@ -103,6 +118,11 @@ export function RconSettingsDialog({ open, config, workspace, onClose, onConfigC
   const save = async () => {
     if (!api?.rcon) {
       setError("이 빌드에는 RCON 기능이 없습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.");
+      return;
+    }
+    const invalid = validateInput();
+    if (invalid) {
+      setError(invalid);
       return;
     }
     setBusy("save");
@@ -154,8 +174,14 @@ export function RconSettingsDialog({ open, config, workspace, onClose, onConfigC
     }
   };
 
-  const test = async () => {    if (!api?.rcon) {
+  const test = async () => {
+    if (!api?.rcon) {
       setError("이 빌드에는 RCON 기능이 없습니다.");
+      return;
+    }
+    const invalid = validateInput();
+    if (invalid) {
+      setError(invalid);
       return;
     }
     setBusy("test");

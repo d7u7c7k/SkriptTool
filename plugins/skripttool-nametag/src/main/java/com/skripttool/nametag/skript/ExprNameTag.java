@@ -30,7 +30,8 @@ public class ExprNameTag extends SimpleExpression<String> {
     protected String[] get(Event event) {
         OfflinePlayer target = player.getSingle(event);
         if (target == null) {
-            return null;
+            // Skript 는 null 대신 빈 배열을 기대합니다. (null 을 돌려주면 호출한 쪽에서 예외가 납니다)
+            return new String[0];
         }
         return new String[]{SkriptNameTagPlugin.getInstance().getNameTagManager().getText(target)};
     }

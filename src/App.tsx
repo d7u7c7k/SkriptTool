@@ -784,9 +784,21 @@ export function App() {
   };
 
   const saveAllAndGoHome = async () => {
+    // 저장에 실패한 파일이 있으면 홈으로 나가지 않습니다.
+    // (나가 버리면 디스크에는 예전 내용이 남고, 화면에서도 사라져 고치기 어렵습니다)
     for (const tab of tabs) {
-      if (isTabDirty(tab)) {
-        await saveTab(tab.path);
+      if (!isTabDirty(tab)) {
+        continue;
+      }
+      const saved = await saveTab(tab.path);
+      if (!saved) {
+        setStatus(`${tab.name} 저장에 실패해 시작 화면으로 이동하지 않았습니다.`);
+        setErrorNotice({
+          title: `${tab.name}을(를) 저장하지 못했습니다`,
+          message: "폴더 쓰기 권한이나 디스크 공간을 확인한 뒤 다시 시도해 주세요.",
+          hint: "편집 내용은 임시 저장되어 있으니, 이 프로젝트를 다시 열면 복구할 수 있습니다."
+        });
+        return;
       }
     }
     setPendingHome(false);

@@ -49,7 +49,8 @@ public final class SkriptNameTagPlugin extends JavaPlugin {
             getLogger().warning("Skript 를 찾지 못했습니다. 이름표 문법은 등록하지 않고 표시 기능만 켭니다.");
         }
 
-        getLogger().info("SkriptTool-NameTag " + getDescription().getVersion() + " 활성화 (Skript 문법 포함)");
+        getLogger().info("SkriptTool-NameTag " + getDescription().getVersion() + " 활성화"
+                + (Bukkit.getPluginManager().getPlugin("Skript") != null ? " (Skript 문법 포함)" : " (Skript 없이 표시만)"));
     }
 
     @Override
@@ -98,9 +99,14 @@ public final class SkriptNameTagPlugin extends JavaPlugin {
     public void reloadNameTagSettings() {
         reloadConfig();
         if (nameTagManager != null) {
+            // 지금까지 정해 둔 이름표 설정을 새 관리자로 넘겨, 설정만 다시 읽고도
+            // 플레이어별 이름표가 사라지지 않게 합니다.
+            java.util.Map<java.util.UUID, com.skripttool.nametag.NameTagData> saved = nameTagManager.snapshotData();
             nameTagManager.stop();
             nameTagManager = new NameTagManager(this);
+            // start() 는 내부에서 stop() 을 한 번 더 부르므로 먼저 시작하고 설정을 되살립니다.
             nameTagManager.start();
+            nameTagManager.restoreData(saved);
             for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
                 nameTagManager.apply(player);
             }

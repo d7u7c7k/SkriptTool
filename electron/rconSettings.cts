@@ -87,7 +87,7 @@ export async function saveRconSecret(host: string, port: number, password: strin
   return true;
 }
 
-/** 저장된 비밀번호를 돌려줍니다. 없으면 null. */
+/** 저장된 비밀번호를 돌려줍니다. 없거나 지금 풀 수 없으면 null. */
 export async function loadRconSecret(host: string, port: number): Promise<string | null> {
   const data = await readFile();
   const entry = data.entries[rconSecretKey(host, port)];
@@ -96,17 +96,29 @@ export async function loadRconSecret(host: string, port: number): Promise<string
   }
   try {
     const raw = Buffer.from(entry.password, "base64");
-    return entry.encrypted && rconEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString("utf8");
+    if (entry.encrypted) {
+      // 다른 PC에서 옮겨 왔거나 OS 키체인을 쓸 수 없는 환경이면 복호화할 수 없습니다.
+      // 이때 base64 를 그대로 글자로 읽으면 엉뚱한 비밀번호로 인증을 시도하므로 null 을 돌려줍니다.
+      return rconEncryptionAvailable() ? safeStorage.decryptString(raw) : null;
+    }
+    return raw.toString("utf8");
   } catch {
     return null;
   }
 }
 
-/** 비밀번호가 저장되어 있는지 (값 자체는 렌더러로 보내지 않습니다). */
+/**
+ * 비밀번호가 저장되어 있고 지금 쓸 수 있는지 (값 자체는 렌더러로 보내지 않습니다).
+ * 복호화할 수 없는 항목(다른 PC·키체인 없음)은 '없음'으로 보아, 화면이 저장된 비밀번호가
+ * 있다고 말한 뒤 리로드에서 실패하는 일이 없게 합니다.
+ */
 export async function hasRconSecret(host: string, port: number): Promise<boolean> {
   const data = await readFile();
   const entry = data.entries[rconSecretKey(host, port)];
-  return Boolean(entry && typeof entry.password === "string" && entry.password.length > 0);
+  if (!entry || typeof entry.password !== "string" || entry.password.length === 0) {
+    return false;
+  }
+  return entry.encrypted ? rconEncryptionAvailable() : true;
 }
 
 /** 보관 방식 설명 (설정 화면 안내용) */

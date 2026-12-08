@@ -2497,14 +2497,35 @@ section("25. RCON 패킷 프로토콜 · 비밀번호 보관");
 
   // 25-5 sk reload 명령 만들기
   check("파일 이름으로 sk reload 를 만든다", protocol.buildReloadCommand("shop.sk") === "sk reload shop", protocol.buildReloadCommand("shop.sk"));
-  check("하위 폴더 파일은 파일 이름만 쓴다", protocol.buildReloadCommand("gui/shop.sk") === "sk reload shop");
+  check(
+    "하위 폴더 파일은 폴더 경로를 유지한다 (Skript 스크립트 이름 = scripts 기준 상대 경로)",
+    protocol.buildReloadCommand("gui/shop.sk") === "sk reload gui/shop",
+    protocol.buildReloadCommand("gui/shop.sk")
+  );
+  check(
+    "하위 폴더 이름에 공백이 있으면 따옴표로 감싼다",
+    protocol.buildReloadCommand("my gui/shop.sk") === 'sk reload "my gui/shop"',
+    protocol.buildReloadCommand("my gui/shop.sk")
+  );
+  check("윈도우 구분자도 경로로 유지한다", protocol.buildReloadCommand("gui\\shop.sk") === "sk reload gui/shop");
   check("대상이 없으면 전체 리로드", protocol.buildReloadCommand(null) === "sk reload all");
   check(
     "공백이 있는 이름은 따옴표로 감싼다",
     protocol.buildReloadCommand("my script.sk") === 'sk reload "my script"',
     protocol.buildReloadCommand("my script.sk")
   );
-  check("확장자를 뗀 이름을 돌려준다", protocol.scriptNameForReload("a/b/c.sk") === "c");
+  check("확장자를 뗀 상대 경로를 돌려준다", protocol.scriptNameForReload("a/b/c.sk") === "a/b/c");
+  check("앞의 ./ 는 떼어낸다", protocol.scriptNameForReload("./gui/shop.sk") === "gui/shop");
+  check(
+    "scripts 폴더 밖을 가리키는 값(..)은 파일 이름만 쓴다",
+    protocol.scriptNameForReload("../other/shop.sk") === "shop",
+    String(protocol.scriptNameForReload("../other/shop.sk"))
+  );
+  check(
+    "절대 경로는 파일 이름만 쓴다",
+    protocol.scriptNameForReload("/home/mc/plugins/Skript/scripts/shop.sk") === "shop",
+    String(protocol.scriptNameForReload("/home/mc/plugins/Skript/scripts/shop.sk"))
+  );
   check("빈 이름은 null 이다", protocol.scriptNameForReload("   ") === null);
 
   // 25-6 주소 검증 · 응답 정리
@@ -2557,6 +2578,10 @@ section("25. RCON 패킷 프로토콜 · 비밀번호 보관");
   );
   check("preload 가 rcon.reload 를 노출한다", preloadSource.includes("reload: (host: string, port: number, scriptPath: string | null)"));
   check("App 이 리로드 결과를 받아 상태로 둔다", appSource.includes("setReloadOutcome") && appSource.includes("api.rcon.reload"));
+  check(
+    "하위 폴더 파일은 경로째 리로드한다 (파일 이름만 보내 다른 스크립트를 리로드하지 않게)",
+    appSource.includes("activeTab?.relativePath ?? null") && protocol.buildReloadCommand("gui/shop.sk") === "sk reload gui/shop"
+  );
 
   // 25-8 .skripttool.json 에는 호스트·포트만
   const configWithRcon = buildProjectConfig("RCON 프로젝트", env("1.21.4", "2.10.0", []), {
@@ -2756,6 +2781,252 @@ section("27. 에디터 리로드 → RCON sk reload");
   check("server.properties 비밀번호를 불러올 수 있다", dialogSource.includes("api.rcon.importFromServer"));
   check("server.properties 안내를 설정 창에 보여 준다", dialogSource.includes("serverPropertiesGuide"));
   check("리로드 UI 스타일이 있다", [".reload-control", ".reload-banner", ".rcon-dialog", ".reload-menu"].every((selector) => styleSource.includes(selector)));
+}
+
+// ── 28. RCON 클라이언트 실제 소켓 동작 (v2.9 점검 회귀) ────────────────
+section("28. RCON 클라이언트 실제 소켓 동작");
+{
+  const { createRequire } = require("node:module") as typeof import("node:module");
+  const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+  const net = require("node:net") as typeof import("node:net");
+
+  type PacketDto = { id: number; type: number; body: string; length: number; bytes: number };
+  type RconResultDto = {
+    ok: boolean;
+    command: string;
+    response: string;
+    message?: string;
+    elapsedMs?: number;
+  };
+  type RconModule = {
+    runRconCommand: (options: {
+      host: string;
+      port: number;
+      password: string;
+      command: string;
+      timeoutMs?: number;
+    }) => Promise<RconResultDto>;
+    reloadSkript: (options: {
+      host: string;
+      port: number;
+      password: string;
+      scriptPath?: string | null;
+    }) => Promise<RconResultDto>;
+  };
+  type ProtocolModule = {
+    RCON_TYPE_AUTH: number;
+    RCON_TYPE_COMMAND: number;
+    encodeRconPacket: (id: number, type: number, body: string) => Buffer;
+    takeRconPackets: (buffer: Buffer) => { packets: PacketDto[]; rest: Buffer };
+  };
+
+  const protocol = requireFromRoot(path.resolve(process.cwd(), "dist-electron/rconProtocol.cjs")) as ProtocolModule;
+  const rcon = requireFromRoot(path.resolve(process.cwd(), "dist-electron/rcon.cjs")) as RconModule;
+
+  /** 가짜 RCON 서버: 정상 응답 / 응답 없음 / 접속 직후 종료 */
+  const startFakeServer = (
+    behaviour: "ok" | "silent" | "close"
+  ): Promise<{ port: number; close: () => Promise<void> }> =>
+    new Promise((resolve) => {
+      const server = net.createServer((socket) => {
+        if (behaviour === "close") {
+          socket.destroy();
+          return;
+        }
+        let buffered: Buffer = Buffer.alloc(0);
+        socket.on("data", (chunk) => {
+          buffered = Buffer.concat([buffered, chunk]);
+          const taken = protocol.takeRconPackets(buffered);
+          buffered = taken.rest;
+          for (const packet of taken.packets) {
+            if (behaviour === "silent") {
+              continue;
+            }
+            if (packet.type === protocol.RCON_TYPE_AUTH) {
+              socket.write(protocol.encodeRconPacket(packet.id, 2, ""));
+            } else if (packet.type === protocol.RCON_TYPE_COMMAND) {
+              // 응답을 두 패킷으로 나눠 보냅니다 (분할 응답 조립 확인)
+              socket.write(protocol.encodeRconPacket(packet.id, 0, "[Skript] "));
+              setTimeout(() => socket.write(protocol.encodeRconPacket(packet.id, 0, packet.body)), 15);
+            }
+          }
+        });
+        socket.on("error", () => undefined);
+      });
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        const port = address && typeof address === "object" ? address.port : 0;
+        resolve({
+          port,
+          close: () =>
+            new Promise<void>((done) => {
+              server.close(() => done());
+            })
+        });
+      });
+    });
+
+  const okServer = await startFakeServer("ok");
+  try {
+    const command = await rcon.runRconCommand({
+      host: "127.0.0.1",
+      port: okServer.port,
+      password: "s3cret",
+      command: "list"
+    });
+    check("인증 후 명령을 보내고 응답을 받는다", command.ok === true, command.message);
+    check(
+      "나뉘어 온 응답 패킷을 이어 붙인다",
+      command.response === "[Skript] list",
+      command.response
+    );
+    check("경과 시간을 함께 돌려준다", typeof command.elapsedMs === "number" && command.elapsedMs >= 0);
+
+    const reload = await rcon.reloadSkript({
+      host: "127.0.0.1",
+      port: okServer.port,
+      password: "s3cret",
+      scriptPath: "gui/shop.sk"
+    });
+    check(
+      "하위 폴더 스크립트를 경로째 리로드한다 (실제 전송된 명령)",
+      reload.ok === true && reload.command === "sk reload gui/shop",
+      reload.command
+    );
+    check(
+      "서버에 실제로 도달한 명령이 경로를 유지한다",
+      reload.response === "[Skript] sk reload gui/shop",
+      reload.response
+    );
+
+    const reloadAll = await rcon.reloadSkript({ host: "127.0.0.1", port: okServer.port, password: "s3cret", scriptPath: null });
+    check("대상이 없으면 sk reload all 을 보낸다", reloadAll.command === "sk reload all", reloadAll.command);
+
+    const wrongPassword = await rcon.runRconCommand({
+      host: "127.0.0.1",
+      port: okServer.port,
+      password: "",
+      command: "list"
+    });
+    check("빈 비밀번호도 보낼 수 있다 (서버 판단에 맡김)", wrongPassword.ok === true, wrongPassword.message);
+  } finally {
+    await okServer.close();
+  }
+
+  const silentServer = await startFakeServer("silent");
+  try {
+    const silent = await rcon.runRconCommand({
+      host: "127.0.0.1",
+      port: silentServer.port,
+      password: "s3cret",
+      command: "list",
+      timeoutMs: 400
+    });
+    check("응답이 없으면 실패로 돌려준다", silent.ok === false, JSON.stringify(silent));
+    check(
+      "응답 없음은 '인증 실패'가 아니라 시간 초과로 안내한다",
+      (silent.message ?? "").includes("응답이 없습니다"),
+      silent.message
+    );
+  } finally {
+    await silentServer.close();
+  }
+
+  const closingServer = await startFakeServer("close");
+  try {
+    const closed = await rcon.runRconCommand({
+      host: "127.0.0.1",
+      port: closingServer.port,
+      password: "s3cret",
+      command: "list",
+      timeoutMs: 800
+    });
+    check("서버가 바로 끊으면 성공으로 보지 않는다", closed.ok === false, JSON.stringify(closed));
+    check("끊길 때 이유를 남긴다", Boolean((closed.message ?? "").trim()));
+  } finally {
+    await closingServer.close();
+  }
+
+  // 소스 수준: 소켓 오류·타임아웃을 삼키지 않는지
+  const rconSource = fs.readFileSync(path.resolve(process.cwd(), "electron/rcon.cts"), "utf8");
+  check(
+    "소켓 오류가 기다리는 요청을 실패로 돌린다",
+    /socket\.on\("error", \(error\) => \{[\s\S]*pending\.reject/.test(rconSource)
+  );
+  check("응답이 전혀 없으면 빈 응답을 성공으로 넘기지 않는다", rconSource.includes("pending.packets.length === 0"));
+}
+
+// ── 29. 워크스페이스 전환·저장 실패 안전장치 (v2.9 점검 회귀) ──────────────
+section("29. 워크스페이스 전환·저장 실패 안전장치");
+{
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const workspaceSource = readSource("src/workspace/useWorkspace.ts");
+  const appSource = readSource("src/App.tsx");
+  const dialogSource = readSource("src/rcon/RconSettingsDialog.tsx");
+  const settingsSource = readSource("electron/rconSettings.cts");
+  const tabBarSource = readSource("src/workspace/TabBar.tsx");
+  const readmeSource = readSource("README.md");
+
+  const loadBody = workspaceSource.slice(
+    workspaceSource.indexOf("const loadWorkspace = useCallback"),
+    workspaceSource.indexOf("const closeWorkspace = useCallback")
+  );
+  check("프로젝트를 바꾸기 전에 편집 중인 내용을 드래프트로 남긴다", loadBody.includes("flushDrafts();"));
+  check(
+    "새 파일을 읽기 전에 이전 프로젝트 탭을 먼저 비운다",
+    loadBody.indexOf("setTabs([])") > -1 && loadBody.indexOf("setTabs([])") < loadBody.indexOf("await readWorkspaceFile")
+  );
+  check("파일을 읽지 못해도 프로젝트 전환이 깨지지 않는다", loadBody.includes("try {") && loadBody.includes("열기 실패: "));
+
+  const saveAllBody = appSource.slice(
+    appSource.indexOf("const saveAllAndGoHome = async"),
+    appSource.indexOf("const kindLabel")
+  );
+  check("모두 저장 후 이동은 저장 실패를 확인한다", saveAllBody.includes("const saved = await saveTab") && saveAllBody.includes("if (!saved)"));
+  check(
+    "저장에 실패하면 시작 화면으로 이동하지 않고 알린다",
+    saveAllBody.indexOf("if (!saved)") > -1 &&
+      saveAllBody.indexOf("시작 화면으로 이동하지 않았습니다") > saveAllBody.indexOf("if (!saved)") &&
+      saveAllBody.indexOf("시작 화면으로 이동하지 않았습니다") < saveAllBody.indexOf("setPendingHome(false)")
+  );
+
+  check(
+    "RCON 설정 저장 전에 호스트·포트를 검증한다",
+    dialogSource.includes("const validateInput = (): string | null =>") &&
+      dialogSource.includes("포트는 1~65535 사이 숫자여야 합니다") &&
+      /const save = async \(\) => \{[\s\S]*validateInput\(\)/.test(dialogSource)
+  );
+  check(
+    "복호화할 수 없는 저장 비밀번호를 '있음'으로 보지 않는다",
+    settingsSource.includes("entry.encrypted ? rconEncryptionAvailable() : true") &&
+      settingsSource.includes("return rconEncryptionAvailable() ? safeStorage.decryptString(raw) : null;")
+  );
+
+  check(
+    "'다른 이름으로 저장' 안내가 실제 단축키(Ctrl/Cmd+Alt+S)와 같다",
+    tabBarSource.includes("다른 이름으로 저장 (Ctrl/Cmd+Alt+S)") && !tabBarSource.includes("Ctrl/Cmd+Shift+S")
+  );
+  check(
+    "README 단축키 표도 Ctrl/Cmd+Alt+S 로 안내한다",
+    readmeSource.includes("`Ctrl/Cmd + Alt + S`") && !readmeSource.includes("`Ctrl/Cmd + Shift + S`")
+  );
+  const shiftSPreset = defaultShortcutBindings.find(
+    (binding) => binding.combo.ctrl && binding.combo.shift && !binding.combo.alt && binding.combo.key === "s"
+  );
+  const altSPreset = defaultShortcutBindings.find(
+    (binding) => binding.combo.ctrl && binding.combo.alt && !binding.combo.shift && binding.combo.key === "s"
+  );
+  check(
+    "Ctrl+Shift+S 는 코드 삽입 프리셋(send)으로 잡혀 있다",
+    Boolean(shiftSPreset) && shiftSPreset?.action.type === "insert"
+  );
+  check("Ctrl+Alt+S 는 다른 이름으로 저장 몫으로 비어 있다 (기본 프리셋과 충돌 없음)", !altSPreset);
 }
 
 }

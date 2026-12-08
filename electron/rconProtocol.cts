@@ -118,17 +118,27 @@ export function isAuthFailure(packet: RconPacket): boolean {
 
 /**
  * `sk reload` 에 넘길 스크립트 이름을 만듭니다.
- * - 파일 이름만 남깁니다 (Skript 의 reload 는 폴더 경로가 아니라 이름으로 찾습니다).
- * - `.sk` 확장자를 뗍니다.
- * - 공백·따옴표가 있으면 한 번 감쌉니다. (명령 인자로 안전하게 전달)
+ *
+ * Skript 의 스크립트 이름은 scripts 폴더 기준 상대 경로입니다
+ * (예: `subFolder/hello.sk` → `subFolder/hello`). 파일 이름만 남기면 하위 폴더의
+ * 스크립트를 리로드할 때 다른 파일을 찾거나 "찾을 수 없다"고 나옵니다.
+ *
+ * - 구분자는 `/` 로 통일하고 `.sk` 확장자를 뗍니다.
+ * - 절대 경로·상위 이동(`..`)처럼 scripts 폴더 밖을 가리키는 값은 파일 이름만 씁니다.
  * 쓸 수 없는 값이면 null.
  */
 export function scriptNameForReload(relativePath: string | null | undefined): string | null {
   if (typeof relativePath !== "string") {
     return null;
   }
-  const base = relativePath.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? "";
-  const name = base.replace(/\.sk$/i, "").trim();
+  const normalized = relativePath.replace(/\\/g, "/").trim();
+  const segments = normalized.split("/").filter((segment) => segment && segment !== ".");
+  if (segments.length === 0) {
+    return null;
+  }
+  const outside = /^([A-Za-z]:|\/)/.test(normalized) || segments.some((segment) => segment === "..");
+  const base = segments[segments.length - 1];
+  const name = (outside ? base : segments.join("/")).replace(/\.sk$/i, "").trim();
   if (!name) {
     return null;
   }

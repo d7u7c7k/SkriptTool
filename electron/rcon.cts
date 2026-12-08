@@ -89,8 +89,21 @@ class RconSession {
           )
         );
       });
-      // 연결 뒤에 나는 오류로 프로세스가 죽지 않게 계속 받아 둡니다.
-      socket.on("error", () => undefined);
+      // 연결 뒤에 나는 오류(서버 종료·EPIPE 등)로 프로세스가 죽지 않게 받아 두되,
+      // 기다리는 요청이 있으면 실패로 돌려줍니다. (그냥 삼키면 응답 없음이 '성공'이 됩니다)
+      socket.on("error", (error) => {
+        const pending = this.pending;
+        if (!pending) {
+          return;
+        }
+        this.pending = null;
+        clearTimeout(pending.timer);
+        if (pending.idle) {
+          clearTimeout(pending.idle);
+          pending.idle = null;
+        }
+        pending.reject(new Error(`${this.host}:${this.port} RCON 연결이 끊겼습니다: ${errorText(error)}`));
+      });
       socket.on("data", (chunk) => this.handleData(chunk));
       socket.on("close", () => {
         const pending = this.pending;
@@ -163,7 +176,22 @@ class RconSession {
     }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.settle(this.pending?.packets ?? []), this.timeoutMs);
+      const timer = setTimeout(() => {
+        // 패킷이 하나도 오지 않았다면 인증 실패가 아니라 '응답 없음'입니다.
+        // (방화벽·잘못된 포트·멈춘 서버) 그대로 성공으로 넘기면 빈 응답이 성공처럼 보입니다.
+        const pending = this.pending;
+        if (pending && pending.packets.length === 0) {
+          this.pending = null;
+          clearTimeout(pending.timer);
+          pending.reject(
+            new Error(
+              `${this.host}:${this.port} RCON 응답이 없습니다. (${this.timeoutMs}ms) 포트가 열려 있는지, 서버가 켜져 있는지 확인해 주세요.`
+            )
+          );
+          return;
+        }
+        this.settle(this.pending?.packets ?? []);
+      }, this.timeoutMs);
       this.pending = {
         id,
         resolve: (packets) => resolve({ id, packets }),
@@ -181,6 +209,10 @@ class RconSession {
     if (pending) {
       this.pending = null;
       clearTimeout(pending.timer);
+      if (pending.idle) {
+        clearTimeout(pending.idle);
+        pending.idle = null;
+      }
     }
     this.socket?.destroy();
     this.socket = null;

@@ -113,7 +113,7 @@ export function TabBar({
         <button className="icon-btn" title="저장 (Ctrl/Cmd+S)" onClick={onSave} disabled={!canSave}>
           <Save size={15} />
         </button>
-        <button className="icon-btn" title="다른 이름으로 저장 (Ctrl/Cmd+Shift+S)" onClick={onSaveAs} disabled={!canSave}>
+        <button className="icon-btn" title="다른 이름으로 저장 (Ctrl/Cmd+Alt+S)" onClick={onSaveAs} disabled={!canSave}>
           <SaveAll size={15} />
         </button>
         {(onReload || onReloadAll) && (
