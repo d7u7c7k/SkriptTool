@@ -52,6 +52,10 @@ export function FlowInspector({ fileName, content, cursorLine, onJump }: Props) 
       </header>
 
       <div className="inspector-scroll">
+        <p className="inspector-intro">
+          이 파일이 위에서부터 어떤 순서로 실행되는지 한국어로 풀어 보여 줍니다. 줄을 누르면 그 코드로 이동합니다.
+        </p>
+
         <section className="inspector-section">
           <div className="inspector-section-title">
             <span>트리거</span>
@@ -61,8 +65,8 @@ export function FlowInspector({ fileName, content, cursorLine, onJump }: Props) 
             <div className="inspector-empty">
               <Info size={13} />
               <span>
-                트리거를 찾지 못했습니다. <code>on …:</code>, <code>command /…:</code>, <code>function …:</code>으로 블록을
-                만들어 보세요.
+                트리거를 찾지 못했습니다. 파일 맨 앞(들여쓰기 0)에 <code>on join:</code>, <code>command /…:</code>,{" "}
+                <code>function …:</code> 중 하나를 쓰면 이 패널이 실행 순서를 보여 줍니다.
               </span>
             </div>
           ) : (

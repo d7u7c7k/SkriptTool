@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Boxes,
   Check,
   ChevronDown,
   ChevronUp,
@@ -570,7 +571,25 @@ export function AddonManager({ open, environment, configPathLabel, focusAddonId,
         )}
 
         <div className="addon-scroll">
-          {visible.length === 0 && <div className="addon-empty">조건에 맞는 애드온이 없습니다.</div>}
+          {visible.length === 0 && (
+            <div className="addon-empty">
+              <Boxes size={18} />
+              <strong>조건에 맞는 애드온이 없습니다</strong>
+              <p>
+                검색어 <code>{query || "(없음)"}</code> 나 필터 때문에 모두 숨겨졌습니다. 검색어를 지우거나 필터를
+                ‘전체’로 바꾸면 다시 보입니다.
+              </p>
+              <button
+                className="ghost-btn"
+                onClick={() => {
+                  setQuery("");
+                  setFilter("all");
+                }}
+              >
+                검색·필터 초기화
+              </button>
+            </div>
+          )}
           {visible.map((entry) => {
             const isInstalled = isInstalledEntry(entry);
             const focused = focusAddonId === entry.addon.id;

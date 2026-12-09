@@ -1,4 +1,4 @@
-import { ChevronDown, FileCode2, FilePlus2, RefreshCw, Save, SaveAll, Settings2, X } from "lucide-react";
+import { Check, ChevronDown, FileCode2, FilePlus2, Pencil, RefreshCw, Save, SaveAll, Settings2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isTabDirty, type OpenTab } from "./types";
 
@@ -68,6 +68,8 @@ export function TabBar({
   }, [menuOpen]);
 
   const reloadDisabled = !onReload || reloading || !canSave;
+  const dirtyCount = tabs.filter((tab) => isTabDirty(tab)).length;
+  const saveHint = dirtyCount > 0 ? `수정한 파일 ${dirtyCount}개 — Ctrl/Cmd+S 로 저장` : "모든 파일이 저장되었습니다";
 
   return (
     <div className="tabbar">
@@ -110,7 +112,20 @@ export function TabBar({
         </button>
       </div>
       <div className="tabbar-actions">
-        <button className="icon-btn" title="저장 (Ctrl/Cmd+S)" onClick={onSave} disabled={!canSave}>
+        <span
+          className={`save-state ${dirtyCount > 0 ? "dirty" : "saved"}`}
+          title={saveHint}
+          aria-live="polite"
+        >
+          {dirtyCount > 0 ? <Pencil size={11} /> : <Check size={12} />}
+          {dirtyCount > 0 ? `수정 ${dirtyCount}개` : "저장됨"}
+        </span>
+        <button
+          className="icon-btn"
+          title={dirtyCount > 0 ? "현재 파일 저장 (Ctrl/Cmd+S)" : "현재 파일 저장 (Ctrl/Cmd+S) — 바뀐 내용이 없습니다"}
+          onClick={onSave}
+          disabled={!canSave}
+        >
           <Save size={15} />
         </button>
         <button className="icon-btn" title="다른 이름으로 저장 (Ctrl/Cmd+Alt+S)" onClick={onSaveAs} disabled={!canSave}>

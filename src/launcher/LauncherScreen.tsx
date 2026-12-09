@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import { ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, HelpCircle, LifeBuoy, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { relativeTime } from "../project/recents";
 import type { RecentProject } from "../project/types";
 import type { ErrorNotice } from "../lib/errors";
@@ -18,6 +18,7 @@ type Props = {
   onBrowseExample: () => void;
   onOpenSettings: () => void;
   onOpenTutorial: () => void;
+  onOpenHelp: () => void;
   onCheckUpdates: () => void;
   appVersion: string;
 };
@@ -35,6 +36,7 @@ export function LauncherScreen({
   onBrowseExample,
   onOpenSettings,
   onOpenTutorial,
+  onOpenHelp,
   onCheckUpdates,
   appVersion
 }: Props) {
@@ -47,6 +49,9 @@ export function LauncherScreen({
           <span className="brand-version">v2</span>
         </div>
         <div className="launcher-top-spacer" />
+        <button className="launcher-help" onClick={onOpenHelp} title="시작 가이드 · 진단 읽는 법 · 단축키 · 막혔을 때">
+          <HelpCircle size={14} /> 처음이신가요?
+        </button>
         <button className="icon-btn" title="설정 (테마·에디터)" onClick={onOpenSettings}>
           <SettingsIcon size={16} />
         </button>
@@ -164,6 +169,9 @@ export function LauncherScreen({
             <span>
               <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd> 튜토리얼
             </span>
+            <button className="launcher-tips-help" onClick={onOpenHelp}>
+              <LifeBuoy size={12} /> 도움말에서 더 보기
+            </button>
           </div>
         </aside>
       </div>

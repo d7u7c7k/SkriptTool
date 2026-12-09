@@ -1,12 +1,16 @@
 import {
   Blocks,
   Boxes,
+  Check,
   FilePlus2,
   Folder,
   GraduationCap,
+  HelpCircle,
   House,
   ListTree,
   PanelLeft,
+  Pencil,
+  Save,
   Settings as SettingsIcon,
   Wrench
 } from "lucide-react";
@@ -32,6 +36,7 @@ import { reloadStatusLine, rconEndpointLabel, type ReloadOutcome, type ReloadSco
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { describeError, type ErrorNotice } from "./lib/errors";
 import { ErrorBanner } from "./ui/ErrorBanner";
+import { HelpDialog } from "./ui/HelpDialog";
 import { usePersistentState } from "./lib/usePersistentState";
 import {
   comboFromEvent,
@@ -109,6 +114,8 @@ export function App() {
   const [reloading, setReloading] = useState(false);
   /** 시각 도구 팔레트(Ctrl+I) */
   const [toolsOpen, setToolsOpen] = useState(false);
+  /** 도움말 · 처음 쓰는 분을 위한 안내 */
+  const [helpOpen, setHelpOpen] = useState(false);
   /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
   const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
@@ -834,6 +841,7 @@ export function App() {
           onBrowseExample={() => void handleBrowseExample()}
           onOpenSettings={() => openSettings(null)}
           onOpenTutorial={() => setTutorialOpen(true)}
+          onOpenHelp={() => setHelpOpen(true)}
           onCheckUpdates={() => void checkUpdates()}
           appVersion={appVersion}
         />
@@ -923,6 +931,14 @@ export function App() {
                 onClick={() => setTutorialOpen(true)}
               >
                 <GraduationCap size={16} />
+              </button>
+              <button
+                className="icon-btn"
+                title="도움말 — 시작 가이드 · 진단 색 · 단축키 · 막혔을 때"
+                onClick={() => setHelpOpen(true)}
+                aria-label="도움말 열기"
+              >
+                <HelpCircle size={16} />
               </button>
               <button className="icon-btn" title="공용 마크 리소스 라이브러리" onClick={() => openSettings("library")}>
                 <Blocks size={16} />
@@ -1019,6 +1035,11 @@ export function App() {
 
               <DiagnosticBar
                 diagnostics={diagnostics}
+                versions={
+                  environment
+                    ? { minecraftVersion: environment.minecraftVersion, skriptVersion: environment.skriptVersion }
+                    : null
+                }
                 onJump={jumpToLine}
                 onAddAddon={handleQuickAddAddon}
                 onOpenAddons={() => {
@@ -1028,6 +1049,15 @@ export function App() {
               />
 
               <footer className="statusbar">
+                <button
+                  className={`status-item status-save ${hasDirtyTabs ? "dirty" : "saved"}`}
+                  onClick={() => void saveTab()}
+                  disabled={!activeTab}
+                  title={hasDirtyTabs ? "저장하지 않은 변경이 있습니다 — 눌러서 저장 (Ctrl/Cmd+S)" : "모든 파일이 저장되었습니다"}
+                >
+                  {hasDirtyTabs ? <Pencil size={11} /> : <Check size={11} />}
+                  {hasDirtyTabs ? "수정됨 · 저장" : "저장됨"}
+                </button>
                 <span className="status-message">{status}</span>
                 <span className="status-spacer" />
                 <span className="status-item">
@@ -1062,6 +1092,13 @@ export function App() {
                 <span className="status-item status-theme" title="현재 테마">
                   {theme.name}
                 </span>
+                <button
+                  className="status-item status-link"
+                  onClick={() => setHelpOpen(true)}
+                  title="도움말 — 시작 가이드 · 진단 색 · 단축키"
+                >
+                  도움말
+                </button>
               </footer>
             </main>
           </div>
@@ -1084,6 +1121,22 @@ export function App() {
         appVersion={appVersion}
         updateState={updateStatus.state}
         onCheckUpdates={() => void checkUpdates()}
+      />
+
+      <HelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        appVersion={appVersion}
+        bindings={shortcuts}
+        versions={environment ? { minecraftVersion: environment.minecraftVersion, skriptVersion: environment.skriptVersion } : null}
+        onOpenTutorial={() => {
+          setHelpOpen(false);
+          setTutorialOpen(true);
+        }}
+        onOpenSettings={() => {
+          setHelpOpen(false);
+          openSettings(null);
+        }}
       />
 
       <TutorialView

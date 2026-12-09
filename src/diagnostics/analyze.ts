@@ -4,7 +4,8 @@ import {
   atLeast,
   customSyntaxPattern,
   findAddonPackage,
-  getAddonAvailability
+  getAddonAvailability,
+  newerSyntaxHits
 } from "../catalog";
 import type { EnvironmentConfig } from "../catalog";
 import type { Diagnostic, DiagnosticCategory, DiagnosticSeverity } from "./types";
@@ -125,6 +126,10 @@ function headerKind(code: string): FrameKind | null {
   if (/^(loop|while)\b/i.test(code)) {
     return "loop";
   }
+  // switch / case 는 Skript 2.10+ 의 분기 블록입니다. 버전이 낮으면 아래 10-b 규칙이 따로 알려 줍니다.
+  if (/^(switch|case|default)\b/i.test(code)) {
+    return "section";
+  }
   return null;
 }
 
@@ -184,6 +189,8 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
 
   const rawLines = content.split(/\r\n|\r|\n/);
   const diagnostics: Diagnostic[] = [];
+  /** 파일 전체에 공통인 규칙은 한 번만 골라 둡니다. (줄마다 다시 고르면 큰 파일에서 느려집니다) */
+  const legacyForFile = skriptVersion ? activeLegacyRules(skriptVersion, environment?.minecraftVersion) : [];
   const frames: Frame[] = [];
   const reportedGlobalVars = new Set<string>();
   const seen = new Set<string>();
@@ -287,9 +294,11 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
     const parent = frames.length > 0 ? frames[frames.length - 1] : null;
     const parentIsCommand = parent?.kind === "command";
     const matchingText = removeStrings(withoutComment);
+    /** 문자열을 지운 줄에서 앞뒤 공백까지 지운 것 — `^switch …$` 처럼 줄 전체를 보는 규칙에 씁니다. */
+    const codeText = matchingText.trim();
 
     // 1. 블록 제목의 콜론 누락 — 어느 줄의 어떤 구문인지, 무엇이 빠졌는지, 어떻게 고치는지까지 적습니다.
-    const missingColonTarget = /^(on|every|command|function|options|if|else if|unless|else|loop(?!-)|while)\b/i.test(code);
+    const missingColonTarget = /^(on|every|command|function|options|if|else if|unless|else|loop(?!-)|while|switch|case)\b/i.test(code);
     if (missingColonTarget && !/:\s*$/.test(code)) {
       const role = headerRoleLabel(code);
       const fixedFirstLine = `${code}:`;
@@ -449,16 +458,32 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
       });
     }
 
-    // 10. 선택한 Skript 버전에서 폐기된 예전 문법 → 노란줄
+    // 10. 선택한 Skript/MC 버전에서 폐기된 예전 문법 → 노란줄
     if (skriptVersion) {
-      for (const rule of activeLegacyRules(skriptVersion)) {
-        if (!rule.pattern.test(matchingText)) {
+      for (const rule of legacyForFile) {
+        if (!rule.pattern.test(rule.inString ? withoutComment : matchingText)) {
           continue;
         }
         const removed = atLeast(skriptVersion, rule.removedIn ?? "99.0.0");
-        add(line, "warning", "legacy", `${rule.message} (Skript ${rule.since}+${removed ? ", 제거됨" : ""})`, {
+        const origin = rule.minecraftSince ? `MC ${rule.minecraftSince}+` : `Skript ${rule.since}+`;
+        add(line, "warning", "legacy", `${rule.message} (${origin}${removed ? ", 제거됨" : ""})`, {
+          lineText: code,
           tip: rule.alternative,
           example: rule.example
+        });
+      }
+    }
+
+    // 10-b. 선택한 버전보다 나중에 생긴 문법 → 노란줄
+    //       (몇 버전부터인지 · 지금 버전에서는 왜 못 읽는지 · 어떻게 바꿀지까지 함께 알려 줍니다)
+    if (environment) {
+      for (const hit of newerSyntaxHits(codeText, environment, withoutComment)) {
+        add(line, "warning", "version", hit.rule.message, {
+          lineText: code,
+          tip: `지금 프로젝트는 MC ${environment.minecraftVersion} · Skript ${environment.skriptVersion} 입니다. ${
+            hit.rule.reason
+          }\n필요한 버전: ${hit.missing.join(" · ")}\n→ ${hit.rule.fix}`,
+          example: hit.rule.example
         });
       }
     }

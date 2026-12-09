@@ -67,6 +67,16 @@ export {
 } from "./minecraft";
 export { skriptReleases } from "./skript";
 export { activeLegacyRules, legacyRules, type LegacyRule } from "./legacy";
+export {
+  environmentSupportsRule,
+  findNewerSyntaxRule,
+  newerMinecraftSyntax,
+  newerSkriptSyntax,
+  newerSyntaxHits,
+  versionRequirementLabel,
+  versionSyntaxSummary,
+  type NewerSyntaxRule
+} from "./versionSyntax";
 export { atLeast, compareVersions, expandWildcardVersion, isWildcardVersion } from "./versions";
 export {
   checkInGameVersionLabel,

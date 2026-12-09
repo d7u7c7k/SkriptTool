@@ -6,7 +6,7 @@ import {
   customSyntaxWhere,
   enabledCustomAddons
 } from "../../catalog/customAddons";
-import { keywordSortText, keywordSpecs, type KeywordSpec } from "./keywords";
+import { keywordSortText, keywordSpecs, resolveKeyword, type KeywordSpec } from "./keywords";
 import {
   inVersionRange,
   plainSnippetText,
@@ -298,24 +298,38 @@ function customAddonCandidates(
 /** 기본 키워드·표현식 후보. 스니펫보다 뒤에 두므로 같은 라벨은 스니펫이 이깁니다. */
 function keywordCandidates(
   specs: KeywordSpec[],
-  options: { where: "root" | "body"; indentText: string; wordStartColumn: number }
+  options: {
+    where: "root" | "body";
+    indentText: string;
+    wordStartColumn: number;
+    skriptVersion: string;
+    minecraftVersion?: string | null;
+  }
 ): CompletionCandidate[] {
   const candidates: CompletionCandidate[] = [];
   for (const spec of specs) {
     if (spec.where !== "any" && spec.where !== options.where) {
       continue;
     }
+    // 버전에 따라 표기가 다른 문법은 지금 프로젝트 버전 표기 하나만 보여 줍니다.
+    const resolved = resolveKeyword(spec, {
+      skriptVersion: options.skriptVersion,
+      minecraftVersion: options.minecraftVersion
+    });
+    if (!resolved) {
+      continue;
+    }
     const isExpression = spec.group === "expression";
-    const insertText = isExpression ? spec.insert : applyIndent(spec.insert, options.indentText);
+    const insertText = isExpression ? resolved.insert : applyIndent(resolved.insert, options.indentText);
     candidates.push({
-      label: spec.label,
+      label: resolved.label,
       kind: isExpression ? "expression" : "keyword",
-      detail: spec.detail,
-      documentation: spec.doc,
+      detail: resolved.note ? `${resolved.detail} · ${resolved.note}` : resolved.detail,
+      documentation: resolved.doc,
       insertText,
-      isSnippet: !isExpression && spec.insert.includes("${"),
+      isSnippet: !isExpression && resolved.insert.includes("${"),
       replaceFromColumn: options.wordStartColumn,
-      filterText: [spec.label, spec.insert, ...(spec.match ?? [])].join(" "),
+      filterText: [resolved.label, resolved.insert, ...(spec.match ?? [])].join(" "),
       sortText: keywordSortText(spec)
     });
   }
@@ -496,7 +510,15 @@ export function buildCompletionCandidates(input: CompletionInput): CompletionCan
 
   // 기본 키워드·구문·표현식 (on, command, send, player, loop-player …)
   // 스니펫 뒤에 넣어 같은 라벨은 더 자세한 스니펫이 남습니다.
-  candidates.push(...keywordCandidates(keywordSpecs, { where, indentText, wordStartColumn: input.wordStartColumn }));
+  candidates.push(
+    ...keywordCandidates(keywordSpecs, {
+      where,
+      indentText,
+      wordStartColumn: input.wordStartColumn,
+      skriptVersion,
+      minecraftVersion: environment?.minecraftVersion
+    })
+  );
 
   // 프로젝트에 추가된 애드온 스니펫 (지금 버전 조합과 호환되는 애드온만)
   if (environment) {

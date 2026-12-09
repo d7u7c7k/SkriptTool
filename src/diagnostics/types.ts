@@ -7,6 +7,8 @@ export type DiagnosticCategory =
   | "style"
   /** 선택한 Skript 버전에서 폐기된 예전 문법 */
   | "legacy"
+  /** 선택한 MC/Skript 버전보다 나중에 생긴 문법 */
+  | "version"
   /** 프로젝트에 없는 애드온 전용 문법 */
   | "addon";
 
@@ -48,6 +50,7 @@ export const categoryLabel: Record<DiagnosticCategory, string> = {
   learn: "학습",
   style: "스타일",
   legacy: "구버전 문법",
+  version: "버전 안내",
   addon: "확장 필요"
 };
 

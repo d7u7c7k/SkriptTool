@@ -107,10 +107,10 @@ export function FileTree({
           <button className="icon-btn" title="새 .sk 파일 (파일 이름에 폴더 경로도 쓸 수 있어요)" onClick={onRequestCreate}>
             <FilePlus2 size={15} />
           </button>
-          <button className="icon-btn" title="폴더 열기 (Ctrl/Cmd+O)" onClick={onOpenFolder}>
+          <button className="icon-btn" title="다른 프로젝트 폴더 열기 (Ctrl/Cmd+O)" onClick={onOpenFolder}>
             <FolderPlus size={15} />
           </button>
-          <button className="icon-btn" title="파일 트리 새로고침" onClick={onRefresh}>
+          <button className="icon-btn" title="폴더 내용이 바뀌었을 때 목록 새로고침" onClick={onRefresh}>
             <RefreshCw size={14} />
           </button>
           <button className="icon-btn" title="사이드바 접기 (Ctrl/Cmd+B)" onClick={onCollapse}>
@@ -167,9 +167,17 @@ export function FileTree({
       <div className="tree-scroll">
         {workspace.tree.length === 0 ? (
           <div className="tree-empty">
-            <span>.sk 파일이 없습니다.</span>
+            <FilePlus2 size={18} />
+            <strong>아직 .sk 파일이 없습니다</strong>
+            <p>
+              첫 파일을 만들면 바로 손코딩할 수 있습니다. 이름에 <code>gui/shop.sk</code> 처럼 폴더를 함께 쓰면 폴더도
+              만들어집니다.
+            </p>
             <button className="mini-btn" onClick={onRequestCreate}>
               첫 파일 만들기
+            </button>
+            <button className="ghost-btn small" onClick={onOpenFolder}>
+              다른 폴더 열기
             </button>
           </div>
         ) : (

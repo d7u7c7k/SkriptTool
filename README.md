@@ -99,7 +99,8 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 | 표시 | 의미 | 예 |
 | --- | --- | --- |
 | 빨간줄 (Error) | 기본 문법 오류 | `:` 누락, 괄호/중괄호/따옴표/`%` 짝 불일치, `command`의 `trigger:` 누락, 블록 안 들여쓰기 혼용 |
-| 노란줄 (Warning) | 선택한 Skript 버전에서 폐기된 예전 문법 | `on rightclick`, `set action bar of ...`, `loop-entity`, `format slot` |
+| 노란줄 (Warning) | 선택한 Skript 버전에서 폐기된 예전 문법 | `on rightclick`, `set action bar of ...`, `loop-entity`, `format slot`, `35:14` 같은 데이터 값(MC 1.13+) |
+| 노란줄 (Warning) | 선택한 MC/Skript 버전보다 **나중에 생긴** 문법 | `switch`/`case`(Skript 2.10+), `display name of`(2.7+), `damage cause of event`(2.8+), `<#RRGGBB>`(MC 1.16+), `mace`(MC 1.21+), 디스플레이 엔티티(1.19.4+) |
 | 노란줄 (Warning) | 프로젝트에 없는 애드온 전용 문법 | `nbt of`, `import ...`, `make gui slot`, `create a gui`, `open virtual`, `yaml value` … |
 | 파란 힌트 (Hint) | 학습·최적화 팁 | `every tick` 부하, 넓은 `loop`, 반복문 안 `wait`, 전역 변수 |
 
@@ -154,6 +155,18 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 8. **단축키 안내** — "다른 이름으로 저장" 안내를 실제 키(**Ctrl/Cmd+Alt+S**)로 고쳤습니다(Ctrl+Shift+S 는 `send` 코드 삽입 프리셋).
 
 검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **664/664 통과** (실제 소켓으로 RCON 인증·분할 응답·타임아웃·연결 끊김까지 확인하는 회귀 검사 포함).
+
+## v2.11 — 자동완성 전수 보강 · 버전별 문법 검사 · 친절한 UI
+
+1. **자동완성 문법 전수 점검** — 실제 손코딩에서 자주 쓰는데 빠져 있던 문법을 채웠습니다. 이벤트(`on pickup`·`on drop`·`on move`·`on flight toggle`·`on gamemode change`·`on world change`·`on level change`·`on projectile hit`·`on tame`·`on breed`·`on fish`·`on bed enter`·`on portal`·`on command`·`on script load`·`every X seconds/minutes/tick`), 구조(`options:`·인자를 받는 `command`·`chance of X%:`·`switch`), 조건(`is set`/`is not set`·크기 비교·`is between`·`is not`·`is sneaking`·`is flying`·게임모드·블록 검사), 효과(`set block`·`set (display) name`·`set lore`·`clear`·`apply` 포션·`spawn`·`explode`·`ignite`/`extinguish`·`drop`·`strike lightning`·`kick`/`ban`·`send title`·`hide bossbar`·`execute player command`), 표현식(`player's uuid/world/gamemode/food level/level/tool`·`event-item/location/entity`·`clicked slot/item`·`cursor item`·`block at`·`target block`·`players in radius`·`random number`·`size of`·`difference between`·`loop-index`·`damage cause`·`projectile`/`shooter`)까지 키워드 **127개**(+코어 스니펫 49개)로 늘렸습니다. 모두 한국어 한 줄 설명·설명 패널·한글 검색어를 갖습니다.
+2. **버전에 맞는 표기 하나만** — `damage cause of event`(2.8+)/`damage cause`, `set display name of`(2.7+)/`set name of` 처럼 표기가 갈리는 문법은 키워드도 버전별 표기를 나눠, 고른 Skript 버전 표기만 후보로 나오고 다른 표기는 설명에 안내됩니다. `loop-entity`는 2.7 이상 프로젝트에서 후보에서 빠집니다(진단이 `loop-value`를 권합니다).
+3. **버전별 문법 검사(신문법)** — 선택한 버전보다 **나중에 생긴** 문법을 줄 단위로 잡습니다: `switch`/`case`(2.10+), `display name of`(2.7+), `damage cause of event`(2.8+), MiniMessage(2.11+), `<#RRGGBB>`(2.6+·MC1.16+), 네더라이트(1.16+), 메이스·시련 생성기(1.21+), 디스플레이 엔티티(1.19.4+), 구리 장비(1.21.9+). 진단에는 **지금 버전 · 필요한 버전 · 지금 쓸 수 있는 대안 · 예시**가 함께 붙습니다.
+4. **버전별 문법 검사(옛 표기)** — `on rightclick`, `format slot`, `loop-entity`, `set action bar of`, `damage cause is` 에 더해 **MC 쪽에서 바뀐 표기**를 새로 잡습니다: `random.levelup` 같은 옛 소리 이름(1.9+), `35:14` 데이터 값(1.13+), 게임모드 숫자 비교(1.13+), `grass` 아이템 이름(1.13+).
+5. **오탕 방지 설계** — 문자열·주석을 지운 코드에만 규칙을 적용하고(색상 코드·소리 이름처럼 문자열 안 문법은 따로 처리), `26.x` 같은 라인 표기는 라인 최하단으로 보수적으로 판정합니다. 최신 버전의 정상 코드·구버전 기본 코드에서 버전 진단이 0건인지 회귀 검사로 확인합니다.
+6. **환경 메뉴의 문법 안내** — MC·Skript 를 고르는 팝오버에 "이 조합에서 쓸 수 있는 문법"과 "버전을 올리면 쓸 수 있는 문법 + 필요한 버전"을 배지로 보여 주고, 각 선택지가 무엇을 정하는지 설명을 붙였습니다.
+7. **친절한 UI** — ① 상단·런처·상태줄에서 열리는 **도움말 창**(3분 시작 가이드 · 진단 색 읽는 법 · 지금 쓰는 단축키 · 막혔을 때 해결), ② 진단 바의 **종류별 필터와 색 범례**, 진단이 없을 때 "무엇을 검사했는지" 안내, ③ 탭 바·상태줄의 **저장됨/수정됨 배지**(누르면 바로 저장), ④ 빈 폴더·빈 검색·트리거 없는 파일의 **다음 할 일 안내**, ⑤ 흐름 패널 첫 안내와 파일 트리 버튼 툴팁을 다듬었습니다.
+
+검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **735/735 통과** (자동완성 문법 전수·버전 진단 오탕·UI 문구 회귀 검사 71개 추가).
 
 ## 실행
 

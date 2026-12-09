@@ -8,6 +8,7 @@ import {
   minecraftVersionOptionLabel,
   resolveEnvironmentOnMinecraftChange,
   resolveEnvironmentOnSkriptChange,
+  versionSyntaxSummary,
   type EnvironmentConfig
 } from "../catalog";
 
@@ -53,6 +54,7 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
   }, [open]);
 
   const skriptReleases = getCompatibleSkriptReleases(environment.minecraftVersion);
+  const syntax = versionSyntaxSummary(environment);
 
   const changeMinecraft = (version: string) => {
     const { environment: next, dropped } = resolveEnvironmentOnMinecraftChange(environment, version);
@@ -107,6 +109,7 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
                 </optgroup>
               ))}
             </select>
+            <small className="field-hint">스크립트를 돌릴 실제 서버 버전입니다. 아이템·블록 이름이 이 버전에 맞는지 진단합니다.</small>
           </label>
 
           <label className="field">
@@ -119,7 +122,37 @@ export function EnvironmentMenu({ environment, onChange, onOpenAddons, onOpenLib
                 </option>
               ))}
             </select>
+            <small className="field-hint">서버 plugins 폴더에 넣은 Skript.jar 버전과 같게 맞춰 주세요.</small>
           </label>
+
+          <div className="env-syntax">
+            <div className="env-syntax-head">
+              <span>이 조합에서 쓸 수 있는 문법</span>
+              <span className="env-hint">{syntax.available.length}가지</span>
+            </div>
+            <div className="env-syntax-tags">
+              {syntax.available.map((label) => (
+                <span className="env-syntax-tag ok" key={`ok-${label}`}>
+                  {label}
+                </span>
+              ))}
+            </div>
+            {syntax.blocked.length > 0 && (
+              <>
+                <div className="env-syntax-head muted">
+                  <span>버전을 올리면 쓸 수 있는 문법</span>
+                </div>
+                <div className="env-syntax-tags">
+                  {syntax.blocked.map((item) => (
+                    <span className="env-syntax-tag blocked" key={`blocked-${item.label}`} title={item.fix}>
+                      {item.label}
+                      <em>{item.requirement}</em>
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
 
           <div className="env-addon-head">
             <span>설치된 애드온</span>

@@ -76,6 +76,7 @@ import {
   stripComment
 } from "../src/tutorial/validate";
 import {
+  activeLegacyRules,
   addCustomAddon,
   addonNameFromFileName,
   addonPackages,
@@ -102,6 +103,7 @@ import {
   minecraftVersionGroups,
   minecraftVersionOptionLabel,
   minecraftVersions,
+  newerSyntaxHits,
   normalizeCustomAddons,
   normalizeCustomSyntaxes,
   parsePluginYaml,
@@ -111,7 +113,8 @@ import {
   toggleAddon,
   toggleCustomAddon,
   updateCustomAddon,
-  versionRangeLabel
+  versionRangeLabel,
+  versionSyntaxSummary
 } from "../src/catalog";
 import { normalizeEnvironment } from "../src/environment/normalize";
 import {
@@ -132,7 +135,7 @@ import {
 } from "../src/rcon/reload";
 import { strToU8, zipSync } from "fflate";
 import { analyzeDiagnostics } from "../src/diagnostics/analyze";
-import { keywordSpecs } from "../src/editor/completion/keywords";
+import { keywordSpecs, resolveKeyword } from "../src/editor/completion/keywords";
 import { analyzeSkript, buildFlow, describeTarget, rolesLegend } from "../src/inspector/analyzeFlow";
 import { buildMonacoTheme, selectionPalette } from "../src/theme/monacoTheme";
 import { themePresets } from "../src/theme/presets";
@@ -3029,6 +3032,316 @@ section("29. 워크스페이스 전환·저장 실패 안전장치");
   check("Ctrl+Alt+S 는 다른 이름으로 저장 몫으로 비어 있다 (기본 프리셋과 충돌 없음)", !altSPreset);
 }
 
+}
+
+// ── 30. 자동완성 문법 전수 점검 (v2.11 축 1) ──────────────────────────
+section("30. 자동완성 문법 전수 점검");
+{
+  const rootList = buildCompletionCandidates(input({ environment: env("26.4", "2.17.2", []) }));
+  const rootLabels = labels(rootList);
+  const bodyOf = (environment: EnvironmentConfig, linePrefix = "  ") =>
+    buildCompletionCandidates(
+      input({ environment, line: 16, column: linePrefix.length + 1, linePrefix, wordStartColumn: linePrefix.length + 1 })
+    );
+  const bodyLabels = labels(bodyOf(CURRENT));
+
+  // 들여쓰기 0(트리거 자리) — 실제 손코딩에서 먼저 치는 것들
+  const rootRequired = [
+    "on join:",
+    "on damage:",
+    "on break of block:",
+    "on inventory click:",
+    "on pickup:",
+    "on drop:",
+    "on move:",
+    "on flight toggle:",
+    "on gamemode change:",
+    "on projectile hit:",
+    "on script load:",
+    "every X seconds:",
+    "every X minutes:",
+    "every tick:",
+    "command /name:",
+    "command /name <인자>:",
+    "function name():",
+    "function + return",
+    "options:"
+  ];
+  const missingRoot = rootRequired.filter((label) => !rootLabels.includes(label));
+  check("트리거·명령어·함수·options 문법이 자동완성에 있다", missingRoot.length === 0, missingRoot.join(", "));
+
+  // 블록 안(효과·조건·반복·표현식)
+  const bodyRequired = [
+    "if:",
+    "if / else:",
+    "if / else if / else:",
+    "unless:",
+    "loop all players:",
+    "loop list:",
+    "loop N times:",
+    "while:",
+    "exit loop",
+    "continue",
+    "set ... to ...",
+    "add ... to ...",
+    "remove ... from ...",
+    "delete {_...}",
+    "clear {_list::*}",
+    "send ... to ...",
+    "broadcast ...",
+    "send action bar",
+    "send title ...",
+    "teleport ... to ...",
+    "give ... to ...",
+    "take ... from ...",
+    "play sound ...",
+    "spawn ... at ...",
+    "apply ... to ...",
+    "damage ...",
+    "heal ...",
+    "kill ...",
+    "kick ... due to ...",
+    "ban ...",
+    "cancel event",
+    "wait ...",
+    "stop",
+    "return ...",
+    "chance of X%:",
+    "open chest inventory ...",
+    "set block at ... to ...",
+    "set slot ... of ... to ...",
+    "if ... is set:",
+    "if ... is not set:",
+    "if ... is greater than ...:",
+    "if ... is between ... and ...:",
+    "if player is sneaking:",
+    "if player's gamemode is ...:",
+    "if block at ... is ...:",
+    "loop-player",
+    "loop-value",
+    "loop-index",
+    "clicked slot",
+    "player's uuid"
+  ];
+  const missingBody = bodyRequired.filter((label) => !bodyLabels.includes(label));
+  check("효과·조건·반복·표현식 문법이 블록 안 자동완성에 있다", missingBody.length === 0, missingBody.join(", "));
+
+  check(
+    "들여쓰기 0에서는 블록 안 효과(send)가 나오지 않는다",
+    !rootLabels.includes("send ... to ...")
+  );
+  check("블록 안에서는 이벤트(on join)가 나오지 않는다", !bodyLabels.includes("on join:"));
+  check("자동완성 키워드가 120개 이상이다", keywordSpecs.length >= 120, String(keywordSpecs.length));
+
+  // 스니펫과 키워드가 같은 라벨로 겹치면 스니펫이 남으므로, 후보 라벨은 중복되지 않아야 합니다.
+  const duplicateLabels = labels(bodyOf(CURRENT)).filter((label, index, all) => all.indexOf(label) !== index);
+  check("같은 라벨의 후보가 두 번 나오지 않는다", duplicateLabels.length === 0, [...new Set(duplicateLabels)].join(", "));
+
+  // 모든 키워드: 한국어 설명·검색어·삽입 코드가 채워져 있는가
+  const withoutDetail = keywordSpecs.filter((spec) => !/^(이벤트|구조|조건|효과|제어|반복|표현식) · /.test(spec.detail));
+  check("모든 키워드에 한국어 분류 설명(detail)이 있다", withoutDetail.length === 0, withoutDetail.map((s) => s.label).join(", "));
+  const withoutDoc = keywordSpecs.filter((spec) => spec.doc.trim().length < 20);
+  check("모든 키워드에 설명 패널(doc)이 있다", withoutDoc.length === 0, withoutDoc.map((s) => s.label).join(", "));
+  const withoutMatch = keywordSpecs.filter((spec) => !spec.match || spec.match.length === 0);
+  check("모든 키워드가 한글 검색어를 갖는다", withoutMatch.length === 0, withoutMatch.map((s) => s.label).join(", "));
+
+  let keywordParseFailures: string[] = [];
+  // 구버전 전용 표기(예: loop-entity)는 2.6에서 확인합니다. 그 밖에는 최신 버전 표기를 확인합니다.
+  const parseVersionOf = (spec: (typeof keywordSpecs)[number]) =>
+    spec.skript?.max && !spec.skript.min ? "2.6.0" : "99.0.0";
+  for (const spec of keywordSpecs) {
+    const resolved = resolveKeyword(spec, {
+      skriptVersion: parseVersionOf(spec),
+      minecraftVersion: "99.0"
+    });
+    if (!resolved) {
+      keywordParseFailures.push(`${spec.label} (표기 없음)`);
+      continue;
+    }
+    try {
+      const parsed = new SnippetParser().parse(resolved.insert);
+      if (parsed.children.length === 0) {
+        keywordParseFailures.push(`${spec.label} (빈 스니펫)`);
+      }
+      if (parsed.toString().trim().length === 0) {
+        keywordParseFailures.push(`${spec.label} (결과 없음)`);
+      }
+    } catch (error) {
+      keywordParseFailures.push(`${spec.label} (${String(error)})`);
+    }
+  }
+  check("모든 키워드 삽입 코드가 Monaco 스니펫으로 해석된다", keywordParseFailures.length === 0, keywordParseFailures.join(", "));
+
+  // 버전에 따라 표기가 갈리는 문법은 지금 버전 표기 하나만 나와야 합니다.
+  const modern = bodyLabels;
+  const old258 = labels(bodyOf(env("1.19.4", "2.6.0", [])));
+  check("2.10 프로젝트에는 switch 분기가 나온다", modern.includes("switch ...:"));
+  check("2.6 프로젝트에는 switch 분기가 나오지 않는다", !old258.includes("switch ...:"));
+  check("2.10 프로젝트에는 damage cause of event 가 나온다", modern.includes("damage cause of event"));
+  check("2.6 프로젝트에는 damage cause 가 나온다", old258.includes("damage cause"));
+  check("2.10 프로젝트에는 display name 표기가 나온다", modern.includes("set display name of ... to ..."));
+  check("2.6 프로젝트에는 name 표기가 나온다", old258.includes("set name of ... to ..."));
+  check("2.7 미만에서만 loop-entity 후보가 나온다", old258.includes("loop-entity") && !modern.includes("loop-entity"));
+
+  // 스니펫 카탈로그(고정 표기)와 키워드 카탈로그가 같은 문법을 서로 다른 버전으로 권하지 않는지
+  const damageVariant = keywordSpecs.find((spec) => spec.label === "damage cause of event");
+  check(
+    "damage cause 키워드가 2.8 경계로 표기를 나눈다",
+    Boolean(damageVariant?.variants?.some((variant) => variant.range?.min === "2.8.0")) &&
+      Boolean(damageVariant?.variants?.some((variant) => variant.range?.max === "2.8.0"))
+  );
+}
+
+// ── 31. 버전별 문법 검사 (v2.11 축 2) ───────────────────────────────
+section("31. 버전별 문법 검사");
+{
+  const versionOf = (minecraftVersion: string, skriptVersion: string) => ({ minecraftVersion, skriptVersion });
+  const hitIds = (code: string, minecraftVersion: string, skriptVersion: string) =>
+    newerSyntaxHits(code, versionOf(minecraftVersion, skriptVersion)).map((hit) => hit.rule.id);
+
+  // Skript 버전이 모자란 문법
+  check("2.7.3 에서 switch 는 '아직 안 됨'으로 잡힌다", hitIds("switch {_mode}:", "1.19.4", "2.7.3").includes("switch-case"));
+  check("2.10.0 에서 switch 는 문제가 아니다", !hitIds("switch {_mode}:", "1.21.4", "2.10.0").includes("switch-case"));
+  check("2.6.0 에서 display name of 는 잡힌다", hitIds("display name of {_item}", "1.16", "2.6.0").includes("display-name-of"));
+  check("2.7.0 에서 display name of 는 통과한다", !hitIds("display name of {_item}", "1.16", "2.7.0").includes("display-name-of"));
+  check("2.7.3 에서 damage cause of event 는 잡힌다", hitIds("damage cause of event", "1.19.4", "2.7.3").includes("damage-cause-of-event"));
+  check("2.8.0 에서 damage cause of event 는 통과한다", !hitIds("damage cause of event", "1.19.4", "2.8.0").includes("damage-cause-of-event"));
+
+  // Minecraft 버전이 모자란 문법 (따옴표 안 문법도 포함)
+  check("MC 1.15 에서 헥스 색상은 잡힌다", hitIds('send "<#ff0000>x" to player', "1.15", "2.6.0").includes("mc-hex-color"));
+  check("MC 1.16 에서 헥스 색상은 통과한다", !hitIds('send "<#ff0000>x" to player', "1.16", "2.6.0").includes("mc-hex-color"));
+  check("MC 1.20.6 에서 mace 는 잡힌다", hitIds("give 1 mace to player", "1.20.6", "2.10.0").includes("mc-mace"));
+  check("MC 1.21 에서 mace 는 통과한다", !hitIds("give 1 mace to player", "1.21", "2.10.0").includes("mc-mace"));
+  check("MC 1.12 에서 네더라이트는 잡힌다", hitIds("give 1 netherite sword to player", "1.12", "2.7.3").includes("mc-netherite"));
+  check("MC 1.19.4 에서 디스플레이 엔티티는 통과한다", !hitIds("spawn a text display at player's location", "1.19.4", "2.10.0").includes("mc-display-entity"));
+  check("MC 1.19.3 에서 디스플레이 엔티티는 잡힌다", hitIds("spawn a text display at player's location", "1.19.3", "2.10.0").includes("mc-display-entity"));
+  check("26.x 표기는 라인 최하단으로 보수적으로 판정한다 (mace 통과)", !hitIds("give 1 mace to player", "26.x", "2.17.2").includes("mc-mace"));
+
+  // 옛 표기 규칙
+  const legacyIds = (skriptVersion: string, minecraftVersion: string, code: string) =>
+    activeLegacyRules(skriptVersion, minecraftVersion)
+      .filter((rule) => rule.pattern.test(code))
+      .map((rule) => rule.id);
+  check("2.7.3 에서 loop-entity 는 옛 표기다", legacyIds("2.7.3", "1.19.4", "send loop-entity's name to player").includes("loop-entity"));
+  check("2.6.0 에서 loop-entity 는 아직 옛 표기가 아니다", !legacyIds("2.6.0", "1.19.4", "send loop-entity's name to player").includes("loop-entity"));
+  check("MC 1.13 에서 아이템 데이터 값은 옛 표기다", legacyIds("2.6.0", "1.13", "give 1 35:14 to player").includes("mc-data-value"));
+  check("MC 1.12 에서 데이터 값은 옛 표기가 아니다", !legacyIds("2.6.0", "1.12", "give 1 35:14 to player").includes("mc-data-value"));
+  check("MC 1.9 이상에서 옛 소리 이름은 잡힌다", legacyIds("2.10.0", "1.16", 'play sound "random.levelup" at player').includes("mc-old-sound"));
+  check("MC 1.8 에서는 옛 소리 이름을 잡지 않는다", !legacyIds("2.10.0", "1.8", 'play sound "random.levelup" at player').includes("mc-old-sound"));
+
+  // 실제 진단으로 이어지는가 (줄 번호·이유·고치는 법·예시까지)
+  const legacyEnv = env("1.19.4", "2.7.3", []);
+  const switchCode = 'on join:\n  switch {_mode}:\n    case "a":\n      send "a" to player';
+  const switchDiags = analyzeDiagnostics(switchCode, { environment: legacyEnv }).filter((d) => d.category === "version");
+  check("switch 진단이 2행에 한 번만 붙는다", switchDiags.length === 1 && switchDiags[0].line === 2, JSON.stringify(switchDiags.map((d) => d.line)));
+  check("switch 진단이 필요한 Skript 버전을 알려 준다", switchDiags[0]?.message.includes("2.10") === true);
+  check(
+    "switch 진단에 지금 버전·필요 버전·고치는 법이 모두 들어 있다",
+    Boolean(switchDiags[0]?.tip?.includes("지금 프로젝트는 MC 1.19.4 · Skript 2.7.3")) &&
+      Boolean(switchDiags[0]?.tip?.includes("필요한 버전")) &&
+      Boolean(switchDiags[0]?.tip?.includes("→"))
+  );
+  check("switch 진단에 바로 쓸 예시가 있다", Boolean(switchDiags[0]?.example?.includes("else if")));
+  check(
+    "같은 코드라도 2.10 프로젝트에서는 switch 경고가 없다",
+    analyzeDiagnostics(switchCode, { environment: env("1.21.4", "2.10.0", []) }).filter((d) => d.category === "version").length === 0
+  );
+
+  const hexDiags = analyzeDiagnostics('on join:\n  send "<#ff0000>빨강" to player', { environment: env("1.15", "2.6.0", []) });
+  check("MC 1.15 에서 헥스 색상 진단이 나온다", hexDiags.some((d) => d.category === "version" && d.message.includes("1.16")));
+  check("MC 1.16 에서는 헥스 색상 진단이 없다", analyzeDiagnostics('on join:\n  send "<#ff0000>빨강" to player', { environment: env("1.16", "2.6.0", []) }).length === 0);
+
+  const dataDiags = analyzeDiagnostics("on join:\n  give 1 35:14 to player", { environment: env("1.13", "2.6.0", []) });
+  check("데이터 값 진단이 구버전 문법으로 나온다", dataDiags.some((d) => d.category === "legacy" && d.message.includes("1.13")));
+  check("데이터 값 진단에 대체 표기가 있다", dataDiags.some((d) => d.category === "legacy" && d.tip?.includes("red wool")));
+
+  // 프로젝트 버전을 모르면 버전 검사를 하지 않는다 (오탕 방지)
+  check(
+    "환경이 없으면 버전 진단을 만들지 않는다",
+    analyzeDiagnostics(switchCode).filter((d) => d.category === "version" || d.category === "legacy").length === 0
+  );
+
+  // 정상 코드에 오탕이 없는가
+  const cleanModern = `on join:
+  send "&a<#ffcc00>환영&r" to player
+  set {_count} to 0
+  loop all players:
+    send "%loop-player's name%" to player
+  give 1 netherite sword to player
+  play sound "entity.player.levelup" at player`;
+  const cleanDiags = analyzeDiagnostics(cleanModern, { environment: env("26.4", "2.17.2", []) });
+  check(
+    "최신 버전의 정상 코드에는 버전·구버전 진단이 없다",
+    cleanDiags.filter((d) => d.category === "version" || d.category === "legacy").length === 0,
+    cleanDiags.map((d) => `${d.line}:${d.category}:${d.message}`).join(" | ")
+  );
+  const cleanOld = analyzeDiagnostics('on join:\n  send "&a안녕" to player', { environment: env("1.19.4", "2.7.3", []) });
+  check("구버전 프로젝트의 기본 코드에도 진단이 없다", cleanOld.length === 0, cleanOld.map((d) => d.message).join(" | "));
+  check(
+    "문자열 속 안내 문구는 진단으로 오인하지 않는다",
+    analyzeDiagnostics('on join:\n  send "35:14 같은 표기는 옛날 것입니다" to player', { environment: env("1.13", "2.6.0", []) }).length === 0
+  );
+
+  // 환경 메뉴용 요약
+  const oldSummary = versionSyntaxSummary(env("1.19.4", "2.7.3", []));
+  const newSummary = versionSyntaxSummary(env("26.4", "2.17.2", []));
+  check(
+    "환경 요약이 쓸 수 없는 문법을 버전과 함께 보여 준다",
+    oldSummary.blocked.some((item) => item.label.includes("switch") && item.requirement.includes("2.10"))
+  );
+  check("최신 조합에서는 막힌 문법이 없다", newSummary.blocked.length === 0, JSON.stringify(newSummary.blocked));
+}
+
+// ── 32. UI/UX 친절도 (v2.11 축 3) ──────────────────────────────────
+section("32. UI/UX 친절도 (도움말 · 진단 안내 · 저장 상태)");
+{
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const helpSource = readSource("src/ui/HelpDialog.tsx");
+  const diagSource = readSource("src/diagnostics/DiagnosticBar.tsx");
+  const tabBarSource = readSource("src/workspace/TabBar.tsx");
+  const treeSource = readSource("src/workspace/FileTree.tsx");
+  const inspectorSource = readSource("src/inspector/FlowInspector.tsx");
+  const envSource = readSource("src/environment/EnvironmentMenu.tsx");
+  const appSource = readSource("src/App.tsx");
+  const launcherSource = readSource("src/launcher/LauncherScreen.tsx");
+  const addonSource = readSource("src/addons/AddonManager.tsx");
+  const styleSource = readSource("src/styles.css");
+
+  check(
+    "도움말 창에 시작 가이드·진단 읽는 법·단축키·막혔을 때가 모두 있다",
+    ["3분 시작 가이드", "진단 색 읽는 법", "지금 쓰는 단축키", "막혔을 때"].every((text) => helpSource.includes(text))
+  );
+  check("도움말이 사용자의 실제 단축키를 보여 준다", helpSource.includes("formatCombo(binding.combo)"));
+  check("도움말에서 튜토리얼·설정으로 이어진다", helpSource.includes("onOpenTutorial") && helpSource.includes("onOpenSettings"));
+  check("에디터 상단과 상태줄에서 도움말을 열 수 있다", appSource.includes("setHelpOpen(true)") && appSource.includes("<HelpDialog"));
+  check("런처에도 '처음이신가요?' 도움말 진입점이 있다", launcherSource.includes("처음이신가요?") && launcherSource.includes("launcher-help"));
+
+  check("진단 바에 종류별 필터가 있다", diagSource.includes("diag-filters") && diagSource.includes("aria-pressed"));
+  check("진단 바에 색 설명(범례)이 있다", diagSource.includes("diag-legend") && diagSource.includes("경고·버전 안내"));
+  check("진단이 없을 때 무엇을 검사했는지 알려 준다", diagSource.includes("diag-empty") && diagSource.includes("문법 문제를 찾지 못했습니다"));
+  check("진단 항목이 줄로 이동한다는 것을 알려 준다", diagSource.includes("행으로 이동"));
+  check("버전 안내 개수를 진단 요약에 보여 준다", diagSource.includes("버전 안내"));
+
+  check("탭 바가 저장됨/수정됨 상태를 보여 준다", tabBarSource.includes("save-state") && tabBarSource.includes("저장됨"));
+  check("상태줄에서 바로 저장할 수 있다", appSource.includes("status-save") && appSource.includes("수정됨 · 저장"));
+  check("파일이 없을 때 다음 할 일을 안내한다", treeSource.includes("아직 .sk 파일이 없습니다") && treeSource.includes("첫 파일 만들기"));
+  check("코드 흐름 패널이 읽는 법을 먼저 말해 준다", inspectorSource.includes("inspector-intro"));
+  check("환경 메뉴가 버전별 사용 가능 문법을 보여 준다", envSource.includes("env-syntax") && envSource.includes("이 조합에서 쓸 수 있는 문법"));
+  check("버전 선택에 무엇을 고르는지 설명이 있다", envSource.includes("field-hint"));
+  check("애드온 검색이 비었을 때 초기화 방법을 알려 준다", addonSource.includes("검색·필터 초기화"));
+
+  check(
+    "새 UI 스타일이 테마 변수를 쓴다",
+    [".help-dialog", ".diag-filters", ".diag-legend", ".save-state", ".env-syntax", ".inspector-intro"].every((selector) =>
+      styleSource.includes(selector)
+    ) && styleSource.includes("var(--accent-soft)")
+  );
 }
 
 runServerVerification()
