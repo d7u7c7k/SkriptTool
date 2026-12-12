@@ -164,6 +164,21 @@ import {
   type FileDraft
 } from "../src/workspace/drafts";
 import { SnippetParser, Text, type Marker } from "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetParser";
+import {
+  MAX_WIKI_EXAMPLES,
+  WIKI_CATEGORIES,
+  wikiCategoryFromEnglish,
+  wikiCategoryLabel,
+  type WikiCategory
+} from "../src/wiki/types";
+import { checkWikiData, findWikiEntry, wikiCategoryTotals, wikiEntries, wikiEntriesOf } from "../src/wiki/wikiData";
+import {
+  filterWikiEntries,
+  matchesWikiQuery,
+  normalizeWikiQuery,
+  wikiCategoryCounts,
+  wikiSearchHints
+} from "../src/wiki/search";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -3342,6 +3357,220 @@ section("32. UI/UX 친절도 (도움말 · 진단 안내 · 저장 상태)");
       styleSource.includes(selector)
     ) && styleSource.includes("var(--accent-soft)")
   );
+}
+
+// ── 33. 문법 위키 (v2.12) ─────────────────────────────────────────────
+section("33. 문법 위키");
+{
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+
+  // 33-1 데이터 무결성 (category·title·feeling·syntax·예문 1~5개·id 중복)
+  const problems = checkWikiData();
+  check(
+    `위키 ${wikiEntries.length}개 항목이 모두 무결하다`,
+    problems.length === 0,
+    problems.slice(0, 8).map((problem) => `${problem.entryId}: ${problem.problem}`).join(" / ")
+  );
+  check("위키 id가 겹치지 않는다", new Set(wikiEntries.map((entry) => entry.id)).size === wikiEntries.length);
+  check(
+    "모든 항목의 예문이 1~5개다",
+    wikiEntries.every((entry) => entry.examples.length >= 1 && entry.examples.length <= MAX_WIKI_EXAMPLES),
+    wikiEntries
+      .filter((entry) => entry.examples.length < 1 || entry.examples.length > MAX_WIKI_EXAMPLES)
+      .map((entry) => `${entry.id}(${entry.examples.length})`)
+      .join(", ")
+  );
+  check(
+    "모든 항목의 느낌 설명이 충분히 길다",
+    wikiEntries.every((entry) => entry.feeling.length >= 20),
+    wikiEntries.filter((entry) => entry.feeling.length < 20).map((entry) => entry.id).join(", ")
+  );
+
+  // 33-2 카테고리 구분과 수록량 (Event 12+ · Effect 15+ · Condition 10+ · Expression 12+ · Structure 7+ · 합 55+)
+  const counts = wikiCategoryCounts(wikiEntries);
+  const minimums: Array<[WikiCategory, number]> = [
+    ["event", 12],
+    ["effect", 15],
+    ["condition", 10],
+    ["expression", 12],
+    ["structure", 7]
+  ];
+  const shortfalls = minimums.filter(([category, minimum]) => counts[category] < minimum);
+  check(
+    `카테고리 5종이 모두 최소 수량을 넘긴다 (${minimums.map(([category, minimum]) => `${category} ${counts[category]}/${minimum}`).join(" · ")})`,
+    shortfalls.length === 0,
+    shortfalls.map(([category, minimum]) => `${category}: ${counts[category]} < ${minimum}`).join(", ")
+  );
+  check("위키 항목이 55개 이상이다", wikiEntries.length >= 55, String(wikiEntries.length));
+  check(
+    "카테고리 5종이 데이터에 모두 등장한다",
+    WIKI_CATEGORIES.every((category) => wikiEntriesOf(category.id).length > 0) &&
+      new Set(wikiEntries.map((entry) => entry.category)).size === WIKI_CATEGORIES.length
+  );
+  check(
+    "카테고리별 합이 전체와 같다",
+    WIKI_CATEGORIES.reduce((total, category) => total + counts[category.id], 0) === wikiEntries.length
+  );
+  check(
+    "카테고리 탭 이름이 한글·영문 한 쌍으로 준비됐다",
+    WIKI_CATEGORIES.every(
+      (category) =>
+        category.label.trim() &&
+        category.english.trim() &&
+        category.description.trim() &&
+        wikiCategoryLabel(category.id) === category.label
+    )
+  );
+  check(
+    "영문 카테고리 표기(Event/Effect/Condition/Expression/Structure)를 읽을 수 있다",
+    wikiCategoryFromEnglish("Event") === "event" &&
+      wikiCategoryFromEnglish("effect") === "effect" &&
+      wikiCategoryFromEnglish("CONDITION") === "condition" &&
+      wikiCategoryFromEnglish("Expression") === "expression" &&
+      wikiCategoryFromEnglish("Structure") === "structure" &&
+      wikiCategoryFromEnglish("없는갈래") === null
+  );
+  const exampleTotal = wikiEntries.reduce((total, entry) => total + entry.examples.length, 0);
+  check("예문이 전체 150개 이상이다", exampleTotal >= 150, String(exampleTotal));
+  check(
+    "'전체' 탭 배지 숫자가 카테고리 합과 맞는다",
+    wikiCategoryTotals().reduce((total, item) => total + item.count, 0) === wikiEntries.length
+  );
+
+  // 33-3 정우님이 요청한 on rightclick 예문 (다이아·모루 포함 5개)
+  const rightClick = findWikiEntry("event-right-click");
+  check("on rightclick 위키 항목이 있다", Boolean(rightClick));
+  if (rightClick) {
+    check("on rightclick 항목의 카테고리가 event다", rightClick.category === "event");
+    check("on rightclick 항목에 예문이 5개다", rightClick.examples.length === MAX_WIKI_EXAMPLES, String(rightClick.examples.length));
+    check(
+      "문법 표기가 `on rightclick [with/on] <대상>` 형태다",
+      rightClick.syntax.includes("rightclick") && rightClick.syntax.includes("with") && rightClick.syntax.includes("on")
+    );
+    const has = (code: string) => rightClick.examples.some((example) => example.code.includes(code));
+    check("예문에 `on rightclick:` 기본형이 있다", has("on rightclick:"));
+    check("예문에 `on rightclick with diamond:`가 있다", has("on rightclick with diamond:"));
+    check("예문에 `on rightclick on anvil:`이 있다", has("on rightclick on anvil:"));
+    const diamond = rightClick.examples.find((example) => example.code.includes("on rightclick with diamond:"));
+    const anvil = rightClick.examples.find((example) => example.code.includes("on rightclick on anvil:"));
+    check(
+      "다이아 예문 설명이 '다이아를 들고 우클릭'이다",
+      Boolean(diamond?.description.includes("다이아") && diamond?.description.includes("우클릭")),
+      diamond?.description
+    );
+    check(
+      "모루 예문 설명이 '모루에 우클릭'이다",
+      Boolean(anvil?.description.includes("모루") && anvil?.description.includes("우클릭")),
+      anvil?.description
+    );
+    check(
+      "예문 설명이 모두 비어 있지 않다",
+      rightClick.examples.every((example) => example.code.trim() && example.description.trim())
+    );
+    check(
+      "버전 차이(2.6 · on right click)를 안내한다",
+      Boolean(rightClick.versionNote?.includes("2.6") && rightClick.versionNote?.includes("on right click"))
+    );
+    check("느낌 설명에 '우클릭'이 나온다", rightClick.feeling.includes("우클릭"), rightClick.feeling);
+  }
+
+  // 33-4 검색 (영문 이름·한국어 뜻·태그·예문 설명)
+  const search = (query: string, category: WikiCategory | "all" = "all") =>
+    filterWikiEntries(wikiEntries, { category, query }).map((entry) => entry.id);
+  check("빈 검색어는 전체를 그대로 준다", search("").length === wikiEntries.length);
+  check("‘우클릭’으로 우클릭 이벤트를 찾는다", search("우클릭").includes("event-right-click"));
+  check("‘다이아’로 다이아 관련 항목을 찾는다", search("다이아").includes("event-right-click") && search("다이아").includes("effect-give"));
+  check("‘메시지’로 send 효과를 찾는다", search("메시지").includes("effect-send"));
+  check("‘텔레포트’로 teleport 효과를 찾는다", search("텔레포트").includes("effect-teleport"));
+  check("영문 ‘teleport’로도 같은 항목을 찾는다", search("teleport").includes("effect-teleport"));
+  check("‘on join’으로 join 이벤트를 찾는다", search("on join").includes("event-join"));
+  check(
+    "대소문자를 가리지 않는다",
+    normalizeWikiQuery("  On RIGHTCLICK ") === "on rightclick" && search("RIGHTCLICK").includes("event-right-click")
+  );
+  check(
+    "여러 낱말은 모두 들어 있어야 맞는다",
+    search("모루 우클릭").includes("event-right-click") && !search("모루 텔레포트").includes("event-right-click")
+  );
+  check("예문 설명 글자로도 찾는다", matchesWikiQuery(findWikiEntry("event-right-click")!, "모루에 우클릭"));
+  check("없는 말은 결과가 없다", search("존재하지않는문법").length === 0);
+  check(
+    "카테고리 탭은 그 갈래만 준다",
+    filterWikiEntries(wikiEntries, { category: "effect", query: "" }).every((entry) => entry.category === "effect") &&
+      filterWikiEntries(wikiEntries, { category: "event", query: "" }).length === counts.event
+  );
+  check(
+    "카테고리와 검색어를 같이 쓸 수 있다",
+    filterWikiEntries(wikiEntries, { category: "effect", query: "모루" }).length === 0 &&
+      filterWikiEntries(wikiEntries, { category: "event", query: "모루" }).some((entry) => entry.id === "event-right-click")
+  );
+  check(
+    "검색 결과가 없을 때 보여 줄 한국어 예시 검색어가 있다",
+    wikiSearchHints(wikiEntries).length >= 3 &&
+      wikiSearchHints(wikiEntries).every((hint) => /^[가-힣]+$/.test(hint)),
+    wikiSearchHints(wikiEntries).join(", ")
+  );
+  check(
+    "태그(한국어 키워드)를 눌러 그 항목을 찾을 수 있다",
+    wikiEntries.every((entry) =>
+      entry.keywords
+        .filter((keyword) => /^[가-힣]+$/.test(keyword))
+        .every((keyword) => search(keyword).includes(entry.id))
+    )
+  );
+
+  // 33-5 UI·진입 경로 (에디터 우측 패널 탭 · 툴바 · 시작 화면 · 모달)
+  const appSource = readSource("src/App.tsx");
+  const launcherSource = readSource("src/launcher/LauncherScreen.tsx");
+  const panelSource = readSource("src/wiki/WikiPanel.tsx");
+  const browserSource = readSource("src/wiki/WikiBrowser.tsx");
+  const dialogSource = readSource("src/wiki/WikiDialog.tsx");
+  const styleSource = readSource("src/styles.css");
+  let pkg: { version?: string } = {};
+  try {
+    pkg = JSON.parse(readSource("package.json")) as { version?: string };
+  } catch {
+    pkg = {};
+  }
+
+  check(
+    "에디터 우측 패널이 코드 흐름/문법 위키 탭을 그린다",
+    appSource.includes("inspector-tabs") && appSource.includes('setInspectorTab("wiki")')
+  );
+  check("상단 툴바에 문법 위키 버튼(BookOpen)이 있다", appSource.includes("toggleWikiPanel") && appSource.includes("<BookOpen size={16} />"));
+  check("패널에 문법 위키 컴포넌트를 그린다", appSource.includes("<WikiPanel") && panelSource.includes("<WikiBrowser"));
+  check("시작 화면에서도 위키를 열 수 있다", launcherSource.includes("onOpenWiki") && launcherSource.includes("문법 위키"));
+  check("읽기 전용 모달(위키 창)이 있다", appSource.includes("<WikiDialog") && dialogSource.includes("wiki-dialog"));
+  check("상태줄에도 위키 진입점이 있다", appSource.includes("📖 문법 위키"));
+  check(
+    "예문·문법 옆에 복사 버튼이 있다",
+    browserSource.includes("copyCodeToClipboard") && browserSource.includes("복사") && browserSource.includes('className="wiki-action"')
+  );
+  check(
+    "에디터가 열려 있을 때 커서 자리에 삽입한다",
+    browserSource.includes("onInsert") &&
+      browserSource.includes("cleanExampleCode") &&
+      appSource.includes("const inserted = insertSnippet(code);") &&
+      appSource.includes("onInsert={activeTab ? insertFromWiki : undefined}")
+  );
+  check(
+    "검색창·카테고리 탭이 UI에 있다",
+    browserSource.includes("문법 위키 검색") && browserSource.includes("wiki-cats") && browserSource.includes('role="tablist"')
+  );
+  check(
+    "테마 CSS 변수만 써서 다크·라이트 테마를 따른다",
+    [".wiki-entry", ".wiki-syntax", ".wiki-code", ".inspector-tabs", ".wiki-dialog"].every((selector) =>
+      styleSource.includes(selector)
+    ) && styleSource.includes(".wiki-cat-chip.condition")
+  );
+  check("패키지 버전이 2.12.0이다", pkg.version === "2.12.0", pkg.version);
+  check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
 runServerVerification()

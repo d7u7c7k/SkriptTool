@@ -1,5 +1,6 @@
 import {
   Blocks,
+  BookOpen,
   Boxes,
   Check,
   FilePlus2,
@@ -12,7 +13,8 @@ import {
   Pencil,
   Save,
   Settings as SettingsIcon,
-  Wrench
+  Wrench,
+  X
 } from "lucide-react";
 import type { editor } from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -52,6 +54,9 @@ import { setAddonFixHandler, setCompletionDocuments, setCompletionProject } from
 import { useTheme } from "./theme/ThemeProvider";
 import { ToolPalette } from "./tools/ToolPalette";
 import { TutorialView } from "./tutorial/TutorialView";
+import { WikiDialog } from "./wiki/WikiDialog";
+import { WikiPanel } from "./wiki/WikiPanel";
+import { wikiEntries } from "./wiki/wikiData";
 import { UpdateBanner } from "./updates/UpdateBanner";
 import { useUpdater } from "./updates/useUpdater";
 import {
@@ -116,6 +121,10 @@ export function App() {
   const [toolsOpen, setToolsOpen] = useState(false);
   /** 도움말 · 처음 쓰는 분을 위한 안내 */
   const [helpOpen, setHelpOpen] = useState(false);
+  /** 오른쪽 패널이 무엇을 보여 줄지 — 코드 흐름 / 문법 위키 */
+  const [inspectorTab, setInspectorTab] = useState<"flow" | "wiki">("flow");
+  /** 시작 화면·에디터 어디서든 열 수 있는 문법 위키 모달 */
+  const [wikiOpen, setWikiOpen] = useState(false);
   /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
   const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
@@ -169,6 +178,10 @@ export function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  /** 에디터가 없어도 위키 탭은 열 수 있습니다. */
+  const inspectorVisible = inspectorOpen && (Boolean(activeTab) || inspectorTab === "wiki");
+  /** 파일이 없으면 코드 흐름을 보여 줄 수 없어 위키로 대신 보여 줍니다. */
+  const inspectorTabShown: "flow" | "wiki" = inspectorTab === "flow" && !activeTab ? "wiki" : inspectorTab;
   const [creatingFile, setCreatingFile] = useState(false);
   const [pendingClose, setPendingClose] = useState<OpenTab | null>(null);
   const [pendingHome, setPendingHome] = useState(false);
@@ -249,6 +262,26 @@ export function App() {
     setSidebarOpen(true);
     setCreatingFile(true);
   }, []);
+
+  /** 문법 위키의 '삽입' — 지금 보고 있는 에디터 커서 자리에 코드를 넣습니다. */
+  const insertFromWiki = useCallback((code: string, label: string) => {
+    const inserted = insertSnippet(code);
+    setStatus(
+      inserted
+        ? `문법 위키 · ${label} 코드를 커서 위치에 넣었습니다.`
+        : "문법 위키 · 코드를 넣을 파일을 먼저 열어 주세요."
+    );
+  }, []);
+
+  /** 우측 패널을 문법 위키로 엽니다 (이미 열려 있으면 코드 흐름으로 되돌립니다). */
+  const toggleWikiPanel = useCallback(() => {
+    if (inspectorOpen && inspectorTab === "wiki") {
+      setInspectorTab("flow");
+      return;
+    }
+    setInspectorTab("wiki");
+    setInspectorOpen(true);
+  }, [inspectorOpen, inspectorTab]);
 
   /** `applyOpened` : 열린 폴더/생성된 프로젝트를 편집 화면으로 올립니다. */
   const applyOpened = useCallback(
@@ -841,6 +874,7 @@ export function App() {
           onBrowseExample={() => void handleBrowseExample()}
           onOpenSettings={() => openSettings(null)}
           onOpenTutorial={() => setTutorialOpen(true)}
+          onOpenWiki={() => setWikiOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
           onCheckUpdates={() => void checkUpdates()}
           appVersion={appVersion}
@@ -921,9 +955,23 @@ export function App() {
               <button
                 className={`icon-btn ${inspectorOpen ? "active" : ""}`}
                 title="코드 흐름 패널 (Ctrl/Cmd+Shift+I)"
-                onClick={() => setInspectorOpen((value) => !value)}
+                onClick={() => {
+                  if (inspectorOpen && inspectorTab === "flow") {
+                    setInspectorOpen(false);
+                    return;
+                  }
+                  setInspectorTab("flow");
+                  setInspectorOpen(true);
+                }}
               >
                 <ListTree size={16} />
+              </button>
+              <button
+                className={`icon-btn ${inspectorOpen && inspectorTab === "wiki" ? "active" : ""}`}
+                title={`문법 위키 — event · effect · condition · expression · structure ${wikiEntries.length}개 (우측 패널)`}
+                onClick={toggleWikiPanel}
+              >
+                <BookOpen size={16} />
               </button>
               <button
                 className={`icon-btn ${tutorialOpen ? "active" : ""}`}
@@ -998,7 +1046,7 @@ export function App() {
                 onOpenSettings={() => setRconSettingsOpen(true)}
               />
 
-              <div className={`editor-region ${inspectorOpen && activeTab ? "with-inspector" : ""}`}>
+              <div className={`editor-region ${inspectorVisible ? "with-inspector" : ""}`}>
                 <div className="editor-area">
                   {activeTab ? (
                     <SkriptEditor
@@ -1023,13 +1071,50 @@ export function App() {
                   )}
                 </div>
 
-                {inspectorOpen && activeTab && (
-                  <FlowInspector
-                    fileName={activeTab.name}
-                    content={activeTab.content}
-                    cursorLine={cursor.line}
-                    onJump={jumpToLine}
-                  />
+                {inspectorVisible && (
+                  <div className="inspector-stack">
+                    <nav className="inspector-tabs" role="tablist" aria-label="오른쪽 패널">
+                      <button
+                        role="tab"
+                        aria-selected={inspectorTabShown === "flow"}
+                        className={`inspector-tab ${inspectorTabShown === "flow" ? "active" : ""}`}
+                        onClick={() => setInspectorTab("flow")}
+                        disabled={!activeTab}
+                        title="지금 파일이 어떤 순서로 실행되는지"
+                      >
+                        <ListTree size={12} /> 코드 흐름
+                      </button>
+                      <button
+                        role="tab"
+                        aria-selected={inspectorTabShown === "wiki"}
+                        className={`inspector-tab ${inspectorTabShown === "wiki" ? "active" : ""}`}
+                        onClick={() => setInspectorTab("wiki")}
+                        title="문법마다 느낌 설명과 예문 5개까지"
+                      >
+                        <BookOpen size={12} /> 문법 위키
+                      </button>
+                      <span className="inspector-tab-spacer" />
+                      <button
+                        className="inspector-tab-close"
+                        title="패널 닫기"
+                        aria-label="오른쪽 패널 닫기"
+                        onClick={() => setInspectorOpen(false)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </nav>
+
+                    {inspectorTabShown === "flow" && activeTab ? (
+                      <FlowInspector
+                        fileName={activeTab.name}
+                        content={activeTab.content}
+                        cursorLine={cursor.line}
+                        onJump={jumpToLine}
+                      />
+                    ) : (
+                      <WikiPanel onInsert={activeTab ? insertFromWiki : undefined} onStatus={setStatus} />
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1094,6 +1179,13 @@ export function App() {
                 </span>
                 <button
                   className="status-item status-link"
+                  onClick={toggleWikiPanel}
+                  title="문법 위키 — event · effect · condition · expression · structure"
+                >
+                  📖 문법 위키
+                </button>
+                <button
+                  className="status-item status-link"
                   onClick={() => setHelpOpen(true)}
                   title="도움말 — 시작 가이드 · 진단 색 · 단축키"
                 >
@@ -1144,6 +1236,13 @@ export function App() {
         onClose={() => setTutorialOpen(false)}
         theme={theme}
         settings={editorSettings}
+        onStatus={setStatus}
+      />
+
+      <WikiDialog
+        open={wikiOpen}
+        onClose={() => setWikiOpen(false)}
+        onInsert={activeTab ? insertFromWiki : undefined}
         onStatus={setStatus}
       />
 

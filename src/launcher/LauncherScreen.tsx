@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, HelpCircle, LifeBuoy, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import { BookOpen, ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, HelpCircle, LifeBuoy, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { relativeTime } from "../project/recents";
 import type { RecentProject } from "../project/types";
 import type { ErrorNotice } from "../lib/errors";
@@ -18,6 +18,7 @@ type Props = {
   onBrowseExample: () => void;
   onOpenSettings: () => void;
   onOpenTutorial: () => void;
+  onOpenWiki: () => void;
   onOpenHelp: () => void;
   onCheckUpdates: () => void;
   appVersion: string;
@@ -36,6 +37,7 @@ export function LauncherScreen({
   onBrowseExample,
   onOpenSettings,
   onOpenTutorial,
+  onOpenWiki,
   onOpenHelp,
   onCheckUpdates,
   appVersion
@@ -49,6 +51,9 @@ export function LauncherScreen({
           <span className="brand-version">v2</span>
         </div>
         <div className="launcher-top-spacer" />
+        <button className="launcher-help" onClick={onOpenWiki} title="문법 위키 — event · effect · condition · expression · structure">
+          <BookOpen size={14} /> 문법 위키
+        </button>
         <button className="launcher-help" onClick={onOpenHelp} title="시작 가이드 · 진단 읽는 법 · 단축키 · 막혔을 때">
           <HelpCircle size={14} /> 처음이신가요?
         </button>
@@ -106,6 +111,17 @@ export function LauncherScreen({
               <span className="launcher-action-text">
                 <strong>캠페인 튜토리얼</strong>
                 <small>미션 3개·스텝 8개를 직접 손코딩하며 통과하는 입문 코스</small>
+              </span>
+              <ChevronRight size={16} className="launcher-action-arrow" />
+            </button>
+
+            <button className="launcher-action" onClick={onOpenWiki} disabled={busy}>
+              <span className="launcher-action-icon wiki">
+                <BookOpen size={18} />
+              </span>
+              <span className="launcher-action-text">
+                <strong>문법 위키</strong>
+                <small>event · effect · condition · expression · structure — 문법마다 느낌 설명과 예문 5개까지</small>
               </span>
               <ChevronRight size={16} className="launcher-action-arrow" />
             </button>
