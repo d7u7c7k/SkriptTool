@@ -12,7 +12,7 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 - **프로젝트 폴더 & 멀티 탭** — Electron IPC로 폴더 열기 / `.sk` 트리 / 새 파일 생성 / 저장 / 다른 이름으로 저장. 브라우저 모드에서는 File System Access API, 그것도 없으면 인메모리 예제 워크스페이스로 동작합니다.
 - **교육·최적화 진단** — 매 틱 반복, 짧은 주기의 `loop all players`, 반복문 안 `wait`, 전역/지역 변수, `rightclick` 같은 구버전 표기, 탭/스페이스 혼용을 실시간으로 표시합니다.
 - **코드 흐름 인스펙터** — 현재 파일의 트리거(`on`, `command`, `function`, `every`)와 선택한 트리거의 실행 단계(이벤트 → 조건 → 반복 → 실행/변수)를 한국어로 보여 주고, 변수 사용을 지역/전역으로 나눠 요약합니다. 항목을 누르면 해당 줄로 이동합니다.
-- **문법 위키 (v2.12)** — event·effect·condition·expression·structure 다섯 갈래로 나눈 문법 사전. 문법마다 어떤 느낌인지 설명과 예문 5개까지 있고, 우측 패널·툴바·시작 화면에서 열어 복사하거나 커서 자리에 바로 넣습니다.
+- **문법 위키 (v2.13)** — 코어 146개 · 애드온 42개, 모두 **188개 문법 · 574개 예문**. 코어(event·effect·condition·expression·structure)와 애드온 문법을 함께 담고, 항목마다 **지원 버전 범위 배지**(`MC 1.19.4+`, `Skript 2.10+`, `구형 전용`)와 **지금 프로젝트 버전·애드온 기준 실시간 호환 판정**(`✓ 현재 버전 호환` / `⚠ MC 1.20.5+ 필요` / `🔌 SkBee 필요 (미선택)`)이 붙습니다. 출처 필터(전체·코어·애드온, 애드온별 선택)와 **현재 버전 호환만** 토글로 필요한 문법만 골라 볼 수 있습니다.
 
 ## 시작 화면 · 프로젝트 · 확장 (v2.1)
 
@@ -179,6 +179,17 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 
 검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **786/786 통과** (위키 데이터 무결성·카테고리별 수록량·검색 동작·UI 진입 경로 회귀 검사 51개 추가).
 
+## v2.13 — 문법 위키 확장 · 버전 호환 체크 · 애드온 문법
+
+1. **코어 문법 대폭 확장 (74 → 146개)** — 실전에서 자주 쓰는 문법을 갈래별로 채웠습니다. 이벤트는 `on portal`·`on consume`·`on craft`·`on shoot`·`on projectile hit`·`on weather change`·`on command`·`on explode`·`on target`·`on tame`·`on sneak toggle`·`on sprint toggle`·`on world change`·`on inventory open/close`·`on tool change`, 효과는 `spawn`·`drop`·`strike lightning`·`push`·`kick`·`ban`·`apply potion effect`·`create explosion`·`set slot`·`execute command`·`play sound`·`stop sound`·`feed`·`ignite`, 조건은 `is flying`·`is on ground`·`is in water`·`is burning`·`has cooldown`·`can hold`·`is sleeping`·`is sprinting`·`is valid`·`is within radius`, 표현식은 `world`·`target block`·`block above/below`·`all players`·`offline player`·`max health`·`food level`·`level`·`level progress`·`now`·`difference between`·`colored/uncolored`·`length of`·`split`·`location of`·`distance between`·헥스 색상·MiniMessage, 구조는 `on script unload`·`local function`·`return`·`continue`·`stop/exit`·`every ... in world`·`catch runtime errors`입니다. 항목마다 느낌 설명·문법 표기·예문 1~5개·태그·버전 안내를 그대로 갖췄습니다.
+2. **애드온 문법 42개** — 카탈로그(`src/catalog/addons.ts`)의 실제 애드온과 이름·문법을 맞춰 담았습니다. **SkriptTool NameTag**(`set nametag`·접두사·접미사·`reset`·`hide/show`·`nametag of`), **SkBee**(`nbt of`·`set nbt`·스코어보드·보스바·탭리스트·`register shaped recipe`·`virtual chest inventory`·`bound`·item component), **skript-gui**(`create a gui`·`make gui slot`·`open last gui`·클릭 처리), **SkQuery**(`format slot`·`open virtual chest inventory`·`evaluate`·`unstealable`), **skript-yaml**(`load yaml`·`yaml value`·`save yaml`·경로 확인), **skript-db**(`execute query`·비동기 쿼리), **DiSky**(봇 로그인·`slash command`·`post`·embed·메시지 이벤트), **Skript-Placeholders**, **skript-reflect**, **Skript-Packet**, **Skript-Advancements**, 그리고 구형 **SkRayFall·Skellett·TuSKe**의 대표 문법과 "지금은 이렇게 대신 쓰세요" 안내입니다.
+3. **버전 호환성 체크** — `WikiEntry.compatibility`(`minecraft`/`skript`의 `min`·`max`, `legacy`)를 새로 두고, `src/wiki/compatibility.ts`가 카탈로그와 **같은 판정 함수**(`inVersionSpec`·`compareVersions`)로 판정합니다. 애드온 문법은 그 애드온의 호환 범위를 물려받고(예: DiSky는 MC 1.21.5+·Skript 2.16.1+), 항목별로 더 좁힌 범위만 따로 적을 수 있습니다(예: item component는 MC 1.20.5+). 각 항목에는 ① **지원 버전 범위 배지**(`MC 1.19.4+`·`Skript 2.10+`·`구형 전용`) ② **실시간 판정**(`✓ 현재 버전 호환` / `⚠ MC 1.20.5+ 필요` / `⚠ 구형(1.21.2 미만) 권장` / `🔌 SkBee 필요 (미선택)`) ③ 펼치면 **왜 안 되는지**와 지금 버전에서 어떻게 쓰면 되는지가 함께 나옵니다.
+4. **필터** — **출처 필터**(`전체` / `코어` / `애드온`, 애드온을 고르면 그 애드온 문법만), **현재 버전 호환만** 토글(켜면 지금 프로젝트 MC/Skript에 맞는 문법만), 검색·카테고리 탭과 함께 조합됩니다. 판정 기준은 화면 위에 `판정 기준 · 현재 프로젝트 · MC 1.21.4 · Skript 2.10.0 · 애드온 2개`처럼 적히고 호환/주의/애드온 필요 개수를 함께 보여 줍니다.
+5. **어디서 판정하나** — `App.tsx`가 지금 프로젝트의 `minecraftVersion`·`skriptVersion`·`addons`(+켜 둔 커스텀 애드온 이름)을 `WikiPanel`·`WikiDialog`로 넘기고, 시작 화면(`LauncherScreen`)은 프로젝트가 없으므로 **런처 기본값(최신 MC·Skript)** 을 기준으로 넘깁니다. 기준이 없으면 판정 없이 지원 범위 배지만 보여 주고, 호환 필터는 비활성됩니다.
+6. **검증** — `verify:completion` 에 ① 수록량(코어 110+·애드온 35+, 카테고리별 최소) ② 애드온 이름↔카탈로그 일치 ③ 요구 문법 72종 존재 ④ 호환 판정 16가지(애드온 미선택·커스텀 애드온 이름·버전 부족·구형 경고·기준 없음 등) ⑤ 출처·애드온별·호환만 필터 ⑥ `versionSyntax` 규칙과 위키 `compatibility` 최소 버전 일치 ⑦ 화면 연결(App·런처·패널·모달·CSS) ⑧ **`react-dom/server` 렌더 스모크**(확장된 위키 UI가 예외 없이 그려지는지, 애드온 유무에 따라 배지가 바뀌는지)를 회귀 검사로 넣었습니다.
+
+검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **845/845 통과** (위키 확장·호환 판정·애드온 문법·렌더 스모크 회귀 검사 59개 추가).
+
 ## 실행
 
 ```bash
@@ -245,7 +256,7 @@ src/
   workspace/               폴더 트리, 탭, Electron/브라우저/인메모리 파일 어댑터, 레이아웃 문구
   diagnostics/             정적 진단 규칙과 접이식 진단 바
   inspector/               트리거 파싱 · 실행 흐름 · 변수 요약
-  wiki/                    문법 위키(다섯 갈래 자료·검색·우측 패널·모달)
+  wiki/                    문법 위키(코어·애드온 자료, 검색·필터, 버전 호환 판정, 우측 패널·모달)
   editor/                  Monaco 에디터 래퍼(마커/테마 연동)
   settings/                테마·에디터 설정 화면, 공용 마크 리소스 라이브러리 섹션
   environment/             MC / Skript 버전 선택 팝오버

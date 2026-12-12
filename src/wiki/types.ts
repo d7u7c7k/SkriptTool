@@ -8,6 +8,27 @@ export type WikiExample = {
 };
 
 /**
+ * 문법 하나가 동작하는 버전 범위. `min` 은 포함, `max` 는 미포함입니다.
+ * (카탈로그의 VersionRangeSpec 과 같은 규칙이라 `inVersionSpec` 을 그대로 씁니다.)
+ */
+export type WikiVersionRange = {
+  min?: string;
+  max?: string;
+};
+
+/**
+ * 이 문법이 쓸 수 있는 버전. 비워 두면 "제한 없음"입니다.
+ * 애드온 문법은 적지 않으면 그 애드온의 카탈로그 호환 범위를 그대로 물려받습니다
+ * (`src/wiki/compatibility.ts` 의 `effectiveWikiCompatibility`).
+ */
+export type WikiCompatibility = {
+  minecraft?: WikiVersionRange;
+  skript?: WikiVersionRange;
+  /** 구형 애드온·구형 표기 전용이라 최신 버전에서는 권하지 않는 문법 */
+  legacy?: boolean;
+};
+
+/**
  * 위키 항목 하나.
  * 코드를 쓰다가 "이 문법이 어떤 느낌이었지" 할 때 바로 읽으라고 만든 자료입니다.
  */
@@ -27,8 +48,15 @@ export type WikiEntry = {
   keywords: string[];
   /** 버전별 차이·주의사항 */
   versionNote?: string;
-  /** 이 문법이 필요한 확장(애드온)이 있으면 그 이름 */
+  /** 이 문법이 필요한 확장(애드온)이 있으면 그 이름 (`addons.ts` 의 이름과 같게) */
   addon?: string;
+  /** 이 문법이 동작하는 MC·Skript 버전 범위 (없으면 애드온 범위를 물려받거나 제한 없음) */
+  compatibility?: WikiCompatibility;
+  /**
+   * `src/catalog/versionSyntax.ts` 의 규칙과 같은 문법이면 그 규칙 id.
+   * 위키의 버전 범위와 진단 규칙이 어긋나지 않는지 검증에서 대조합니다.
+   */
+  syntaxRule?: string;
 };
 
 export type WikiCategoryMeta = {
@@ -98,6 +126,15 @@ export function wikiCategoryLabel(value: WikiCategory | "all"): string {
 export function wikiCategoryFromEnglish(value: string): WikiCategory | null {
   return CATEGORY_BY_ENGLISH.get(value.trim().toLowerCase()) ?? null;
 }
+
+/** 출처 필터 — 코어 문법인지, 애드온이 더해 주는 문법인지. */
+export type WikiSource = "all" | "core" | "addon";
+
+export const WIKI_SOURCES: Array<{ id: WikiSource; label: string; description: string }> = [
+  { id: "all", label: "전체", description: "코어와 애드온 문법을 함께 봅니다" },
+  { id: "core", label: "코어", description: "Skript만 설치해도 쓰는 기본 문법" },
+  { id: "addon", label: "애드온", description: "확장(애드온)을 설치해야 쓰는 문법" }
+];
 
 /** 축약 라벨 (좁은 패널의 카드 배지에 씁니다). */
 export function wikiCategoryShort(value: WikiCategory): string {

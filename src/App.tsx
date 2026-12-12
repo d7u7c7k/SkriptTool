@@ -56,6 +56,7 @@ import { ToolPalette } from "./tools/ToolPalette";
 import { TutorialView } from "./tutorial/TutorialView";
 import { WikiDialog } from "./wiki/WikiDialog";
 import { WikiPanel } from "./wiki/WikiPanel";
+import type { WikiTarget } from "./wiki/compatibility";
 import { wikiEntries } from "./wiki/wikiData";
 import { UpdateBanner } from "./updates/UpdateBanner";
 import { useUpdater } from "./updates/useUpdater";
@@ -125,10 +126,39 @@ export function App() {
   const [inspectorTab, setInspectorTab] = useState<"flow" | "wiki">("flow");
   /** 시작 화면·에디터 어디서든 열 수 있는 문법 위키 모달 */
   const [wikiOpen, setWikiOpen] = useState(false);
+  /** 시작 화면에서 위키를 열 때 넘겨받은 기준(런처 기본 버전) — 프로젝트가 없을 때 씁니다. */
+  const [launcherWikiTarget, setLauncherWikiTarget] = useState<WikiTarget | null>(null);
   /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
   const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
   const [environmentMenuToken, setEnvironmentMenuToken] = useState(0);
+
+  /**
+   * 문법 위키의 호환성 판정 기준 — 지금 프로젝트의 MC/Skript 버전과 추가한 애드온.
+   * 이 값이 위키의 "✓ 현재 버전 호환 / ⚠ MC x+ 필요 / 🔌 SkBee 필요" 판정에 쓰입니다.
+   */
+  const projectWikiTarget = useMemo<WikiTarget | null>(() => {
+    if (!environment) {
+      return null;
+    }
+    return {
+      label: "현재 프로젝트",
+      minecraftVersion: environment.minecraftVersion,
+      skriptVersion: environment.skriptVersion,
+      addonIds: environment.addons,
+      addonNames: (environment.customAddons ?? []).filter((entry) => entry.enabled !== false).map((entry) => entry.name)
+    };
+  }, [environment]);
+  /** 시작 화면에는 프로젝트가 없으니 기본값(최신 버전) 기준으로 보여 줍니다. */
+  const defaultWikiTarget = useMemo<WikiTarget>(() => {
+    const defaults = createDefaultEnvironment();
+    return {
+      label: "런처 기본값",
+      minecraftVersion: defaults.minecraftVersion,
+      skriptVersion: defaults.skriptVersion,
+      addonIds: []
+    };
+  }, []);
 
   const openSettings = useCallback((section: "library" | null = null) => {
     setSettingsSection(section);
@@ -874,7 +904,11 @@ export function App() {
           onBrowseExample={() => void handleBrowseExample()}
           onOpenSettings={() => openSettings(null)}
           onOpenTutorial={() => setTutorialOpen(true)}
-          onOpenWiki={() => setWikiOpen(true)}
+          onOpenWiki={(target) => {
+            setLauncherWikiTarget(target ?? defaultWikiTarget);
+            setWikiOpen(true);
+          }}
+          wikiTarget={defaultWikiTarget}
           onOpenHelp={() => setHelpOpen(true)}
           onCheckUpdates={() => void checkUpdates()}
           appVersion={appVersion}
@@ -1112,7 +1146,7 @@ export function App() {
                         onJump={jumpToLine}
                       />
                     ) : (
-                      <WikiPanel onInsert={activeTab ? insertFromWiki : undefined} onStatus={setStatus} />
+                      <WikiPanel onInsert={activeTab ? insertFromWiki : undefined} onStatus={setStatus} target={projectWikiTarget} />
                     )}
                   </div>
                 )}
@@ -1244,6 +1278,7 @@ export function App() {
         onClose={() => setWikiOpen(false)}
         onInsert={activeTab ? insertFromWiki : undefined}
         onStatus={setStatus}
+        target={projectWikiTarget ?? launcherWikiTarget ?? defaultWikiTarget}
       />
 
       <ToolPalette

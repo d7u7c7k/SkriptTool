@@ -3,6 +3,7 @@ import { relativeTime } from "../project/recents";
 import type { RecentProject } from "../project/types";
 import type { ErrorNotice } from "../lib/errors";
 import { ErrorBanner } from "../ui/ErrorBanner";
+import type { WikiTarget } from "../wiki/compatibility";
 
 type Props = {
   recents: RecentProject[];
@@ -18,7 +19,13 @@ type Props = {
   onBrowseExample: () => void;
   onOpenSettings: () => void;
   onOpenTutorial: () => void;
-  onOpenWiki: () => void;
+  /**
+   * 문법 위키 열기. 프로젝트가 아직 없으므로 런처가 기본 버전(최신 MC·Skript)을
+   * 기준으로 넘겨 줍니다. 위키는 그 값을 기준으로 호환성을 판정합니다.
+   */
+  onOpenWiki: (target?: WikiTarget | null) => void;
+  /** 위를 열 때 함께 넘길 기본 판정 기준 */
+  wikiTarget?: WikiTarget | null;
   onOpenHelp: () => void;
   onCheckUpdates: () => void;
   appVersion: string;
@@ -38,6 +45,7 @@ export function LauncherScreen({
   onOpenSettings,
   onOpenTutorial,
   onOpenWiki,
+  wikiTarget = null,
   onOpenHelp,
   onCheckUpdates,
   appVersion
@@ -51,7 +59,11 @@ export function LauncherScreen({
           <span className="brand-version">v2</span>
         </div>
         <div className="launcher-top-spacer" />
-        <button className="launcher-help" onClick={onOpenWiki} title="문법 위키 — event · effect · condition · expression · structure">
+        <button
+          className="launcher-help"
+          onClick={() => onOpenWiki(wikiTarget)}
+          title="문법 위키 — 코어·애드온 문법, 버전 호환 표시"
+        >
           <BookOpen size={14} /> 문법 위키
         </button>
         <button className="launcher-help" onClick={onOpenHelp} title="시작 가이드 · 진단 읽는 법 · 단축키 · 막혔을 때">
@@ -115,13 +127,13 @@ export function LauncherScreen({
               <ChevronRight size={16} className="launcher-action-arrow" />
             </button>
 
-            <button className="launcher-action" onClick={onOpenWiki} disabled={busy}>
+            <button className="launcher-action" onClick={() => onOpenWiki(wikiTarget)} disabled={busy}>
               <span className="launcher-action-icon wiki">
                 <BookOpen size={18} />
               </span>
               <span className="launcher-action-text">
                 <strong>문법 위키</strong>
-                <small>event · effect · condition · expression · structure — 문법마다 느낌 설명과 예문 5개까지</small>
+                <small>코어·애드온 문법마다 느낌 설명과 예문 5개까지 · 버전·애드온 호환 표시</small>
               </span>
               <ChevronRight size={16} className="launcher-action-arrow" />
             </button>

@@ -192,6 +192,8 @@ export const eventEntries: WikiEntry[] = [
       }
     ],
     keywords: ["데미지", "피해", "맞음", "damage", "공격", "victim", "attacker", "체력"],
+    compatibility: { skript: { min: "2.8.0" } },
+    syntaxRule: "damage-cause-of-event",
     versionNote:
       "데미지 원인은 Skript 2.8 이상에서 `damage cause of event`, 그 아래에서는 `damage cause`로 씁니다. 지금 버전에 맞는 표기를 자동완성이 골라 줍니다."
   },
@@ -372,5 +374,379 @@ export const eventEntries: WikiEntry[] = [
     ],
     keywords: ["스크립트 로드", "리로드", "시작", "script load", "sk reload", "초기화"],
     versionNote: "서버를 켤 때와 `sk reload` 할 때 모두 불립니다. 파일마다 한 번씩 실행된다는 점을 기억하세요."
-  }
+  },
+  {
+    id: "event-portal",
+    category: "event",
+    title: "on portal:",
+    feeling: "플레이어가 네더·엔더 포털로 넘어갈 때 발동해요. 포털 이동을 막거나, 넘어가기 직전 값을 저장할 때 씁니다.",
+    syntax: "on [player] portal:",
+    examples: [
+      {
+        code: 'on portal:\n  send "&d포털을 통과합니다" to player',
+        description: "포털에 들어갈 때 안내를 띄웁니다."
+      },
+      {
+        code: 'on portal:\n  if player is in world "world_the_end":\n    cancel event\n    send "&c지금은 엔더로 갈 수 없습니다" to player',
+        description: "특정 차원으로 가는 것만 막습니다."
+      },
+      {
+        code: "on portal:\n  set {마지막포털::%player's uuid%} to now",
+        description: "포털을 쓴 시각을 플레이어별로 기록합니다."
+      }
+    ],
+    keywords: ["포털", "네더", "엔더", "차원 이동", "portal", "이동 취소"]
+  },
+  {
+    id: "event-bed-enter",
+    category: "event",
+    title: "on bed enter:",
+    feeling: "플레이어가 침대에 누울 때 발동해요. 잠을 막거나(밤이 아닐 때도), 누운 자리를 기억할 때 씁니다.",
+    syntax: "on bed enter[ing]:",
+    examples: [
+      {
+        code: 'on bed enter:\n  send "&a잠자리에 들었습니다. 좋은 꿈 꾸세요" to player',
+        description: "침대에 누우면 안내합니다."
+      },
+      {
+        code: 'on bed enter:\n  if it is not night:\n    cancel event\n    send "&7밤에만 잘 수 있습니다" to player',
+        description: "밤이 아니면 잠을 막습니다."
+      },
+      {
+        code: "on bed enter:\n  set {침대::%player's uuid%} to location of player",
+        description: "누운 위치를 저장해 두었다가 나중에 씁니다."
+      }
+    ],
+    keywords: ["침대", "잠", "수면", "bed enter", "밤", "리스폰 지점"]
+  },
+  {
+    id: "event-consume",
+    category: "event",
+    title: "on consume:",
+    feeling: "플레이어가 음식이나 물약을 먹고 마실 때 발동해요. 특정 음식만 효과를 주거나, 먹는 것을 막을 때 씁니다.",
+    syntax: "on [player] ((eat|drink)[ing]|consum(e|ing)) [[of] <아이템>]:",
+    examples: [
+      {
+        code: 'on consume of golden apple:\n  send "&6황금 사과를 먹었습니다!" to player',
+        description: "황금 사과를 먹을 때만 알려 줍니다."
+      },
+      {
+        code: "on consume:\n  apply speed 1 to player for 10 seconds",
+        description: "무엇을 먹든 잠깐 빠르게 해 줍니다."
+      },
+      {
+        code: 'on consume of rotten flesh:\n  cancel event\n  send "&c썩은 고기는 먹을 수 없습니다" to player',
+        description: "썩은 고리 먹기를 막습니다."
+      }
+    ],
+    keywords: ["먹기", "마시기", "음식", "물약", "consume", "eat", "drink", "취소"]
+  },
+  {
+    id: "event-craft",
+    category: "event",
+    title: "on craft:",
+    feeling: "플레이어가 조합대에서 무언가를 만들 때 발동해요. 만든 아이템을 보너스로 주거나, 특정 조합을 막을 때 씁니다.",
+    syntax: "on [player] craft[ing] [[of] <아이템>]:",
+    examples: [
+      {
+        code: 'on craft of diamond sword:\n  send "&b다이아 검을 만들었습니다!" to player',
+        description: "다이아 검을 만들 때 알려 줍니다."
+      },
+      {
+        code: "on craft of bread:\n  give 1 bread to player",
+        description: "빵을 구우면 하나 더 줍니다(보너스)."
+      },
+      {
+        code: 'on craft of tnt:\n  cancel event\n  send "&cTNT는 만들 수 없습니다" to player',
+        description: "위험한 조합을 막습니다."
+      }
+    ],
+    keywords: ["조합", "제작", "크래프트", "craft", "조합대", "보너스"]
+  },
+  {
+    id: "event-shoot",
+    category: "event",
+    title: "on shoot:",
+    feeling: "활·석궁·삼지창처럼 무언가를 쏠 때 발동해요. 쏜 화살을 추적하거나, 쏘는 순간 값을 남길 때 씁니다.",
+    syntax: "on [projectile] (shoot|launch):",
+    examples: [
+      {
+        code: 'on shoot:\n  send "&7과녁을 노려 보세요" to player',
+        description: "쏠 때마다 짧게 안내합니다."
+      },
+      {
+        code: "on shoot:\n  set {마지막발사::%player's uuid%} to now",
+        description: "마지막으로 쏜 시각을 기록합니다."
+      },
+      {
+        code: 'on shoot:\n  if event-projectile is arrow:\n    set velocity of event-projectile to velocity of event-projectile * 1.5',
+        description: "화살만 조금 더 빠르게 날아가게 합니다."
+      }
+    ],
+    keywords: ["발사", "활", "석궁", "화살", "shoot", "launch", "투사체"]
+  },
+  {
+    id: "event-projectile-hit",
+    category: "event",
+    title: "on projectile hit:",
+    feeling: "화살·눈덩이 같은 투사체가 무언가에 맞을 때 발동해요. 맞은 대상에게 추가 효과를 줄 때 씁니다.",
+    syntax: "on projectile hit:",
+    examples: [
+      {
+        code: 'on projectile hit:\n  if event-entity is a zombie:\n    send "&a좀비에게 명중!" to shooter of event-projectile',
+        description: "좀비에게 맞혔을 때 쏜 사람에게 알려 줍니다."
+      },
+      {
+        code: "on projectile hit:\n  apply slowness 1 to event-entity for 3 seconds",
+        description: "맞은 대상에게 느려짐을 겁니다."
+      },
+      {
+        code: "on projectile hit:\n  if event-projectile is snowball:\n    create explosion of force 1 at location of event-entity",
+        description: "눈덩이가 맞으면 작은 폭발을 일으킵니다."
+      }
+    ],
+    keywords: ["투사체", "명중", "화살", "맞음", "projectile hit", "눈덩이"]
+  },
+  {
+    id: "event-weather-change",
+    category: "event",
+    title: "on weather change:",
+    feeling: "세계의 날씨가 바뀔 때(비·천둥) 발동해요. 비가 오면 안내하거나, 날씨를 되돌릴 때 씁니다.",
+    syntax: "on weather change [to <날씨>]:",
+    examples: [
+      {
+        code: 'on weather change:\n  broadcast "&7날씨가 바뀌었습니다: %weather%"',
+        description: "바뀐 날씨를 모두에게 알립니다."
+      },
+      {
+        code: 'on weather change to rain:\n  broadcast "&9비가 내리기 시작합니다"',
+        description: "비가 올 때만 알립니다."
+      },
+      {
+        code: "on weather change to thunder:\n  loop all players:\n    send \"&c천둥이 칩니다. 조심하세요!\" to loop-player",
+        description: "천둥이 칠 때 모두에게 경고합니다."
+      }
+    ],
+    keywords: ["날씨", "비", "천둥", "weather", "weather change", "안내"]
+  },
+  {
+    id: "event-command",
+    category: "event",
+    title: "on command:",
+    feeling: "플레이어가 채팅창에 명령어를 칠 때 발동해요. 이미 있는 명령어에 감시·로그를 붙이거나, 특정 명령어를 막을 때 씁니다.",
+    syntax: "on command [<명령어>]:",
+    examples: [
+      {
+        code: 'on command:\n  if command is "/spawn":\n    send "&7스폰으로 이동합니다" to player',
+        description: "spawn 명령어를 쓸 때 안내를 붙입니다."
+      },
+      {
+        code: 'on command:\n  send "&8[로그] %player\'s name%: %command%" to console',
+        description: "누가 어떤 명령어를 썼는지 콘솔에 남깁니다."
+      },
+      {
+        code: 'on command:\n  if command is "/op":\n    cancel event\n    send "&c이 명령어는 쓸 수 없습니다" to player',
+        description: "위험한 명령어를 막습니다(권한 설정과 함께 쓰세요)."
+      }
+    ],
+    keywords: ["명령어", "command", "로그", "감시", "막기", "cancel"]
+  },
+  {
+    id: "event-explode",
+    category: "event",
+    title: "on explode:",
+    feeling: "무언가가 폭발할 때 발동해요. 폭발을 막거나, 터진 자리에 보상을 줄 때 씁니다.",
+    syntax: "on explo(d(e|ing)|sion):",
+    examples: [
+      {
+        code: 'on explode:\n  send "&c폭발이 일어났습니다: %event-block%" to all players',
+        description: "폭발 지점을 모두에게 알립니다."
+      },
+      {
+        code: "on explode:\n  cancel event\n  send \"&7이 구역에서는 폭발이 일어나지 않습니다\" to all players",
+        description: "폭발 자체를 취소합니다(보호 구역)."
+      },
+      {
+        code: "on explode:\n  if event-entity is a creeper:\n    drop 1 gunpowder at event-location",
+        description: "크리퍼가 터진 자리에 화약을 떨어뜨립니다."
+      }
+    ],
+    keywords: ["폭발", "explode", "explosion", "크리퍼", "tnt", "보호"]
+  },
+  {
+    id: "event-target",
+    category: "event",
+    title: "on target:",
+    feeling: "몹이 플레이어를 목표로 삼을 때 발동해요. 몹이 쫓지 못하게 하거나, 목표를 바꿀 때 씁니다.",
+    syntax: "on [entity] target:",
+    examples: [
+      {
+        code: 'on target:\n  if event-entity is a zombie:\n    send "&c좀비가 당신을 발견했습니다!" to event-target',
+        description: "좀비가 플레이어를 발견하면 알려 줍니다."
+      },
+      {
+        code: "on target:\n  if event-target is in {안전지대::*}:\n    cancel event",
+        description: "안전 구역 안에 있는 사람은 목표로 삼지 못하게 합니다."
+      },
+      {
+        code: "on target:\n  if event-entity is a creeper:\n    set target of event-entity to none",
+        description: "크리퍼가 추격을 포기하게 합니다."
+      }
+    ],
+    keywords: ["목표", "추격", "target", "몹", "적대", "어그로"]
+  },
+  {
+    id: "event-tame",
+    category: "event",
+    title: "on tame:",
+    feeling: "늑대·고양이 같은 몹을 길들일 때 발동해요. 길들인 주인에게 보상을 주거나 이름을 붙일 때 씁니다.",
+    syntax: "on [entity] tam(e|ing):",
+    examples: [
+      {
+        code: 'on tame:\n  send "&a%event-entity%를 길들였습니다!" to player',
+        description: "길들인 몹을 알려 줍니다."
+      },
+      {
+        code: 'on tame of wolf:\n  give 5 bone to player',
+        description: "늑대를 길들이면 뼈를 보너스로 줍니다."
+      },
+      {
+        code: 'on tame:\n  set name of event-entity to "%player\'s name%의 친구"',
+        description: "길들인 몹에게 이름을 붙여 줍니다."
+      }
+    ],
+    keywords: ["길들이기", "tame", "늑대", "고양이", "펫", "이름"]
+  },
+  {
+    id: "event-sneak-toggle",
+    category: "event",
+    title: "on sneak toggle:",
+    feeling: "플레이어가 웅크리기를 켜고 끌 때 발동해요. 웅크린 상태를 조건으로 쓰는 기능을 만들 때 유용합니다.",
+    syntax: "on [player] toggl(e|ing) sneak:",
+    examples: [
+      {
+        code: 'on sneak toggle:\n  if player is sneaking:\n    send action bar "&7웅크림" to player',
+        description: "웅크리면 액션바에 상태를 보여 줍니다."
+      },
+      {
+        code: 'on sneak toggle:\n  if player is sneaking:\n    set {웅크림::%player\'s uuid%} to true\n  else:\n    set {웅크림::%player\'s uuid%} to false',
+        description: "웅크린 상태를 변수에 저장해 둡니다."
+      },
+      {
+        code: 'on sneak toggle:\n  hide player from server list',
+        description: "웅크릴 때 서버 목록에서 자신을 숨깁니다(1.19.4+)."
+      }
+    ],
+    keywords: ["웅크리기", "sneak", "숨기", "상태", "toggle"]
+  },
+  {
+    id: "event-sprint-toggle",
+    category: "event",
+    title: "on sprint toggle:",
+    feeling: "플레이어가 달리기를 켜고 끌 때 발동해요. 달리는 동안만 스태미나를 줄이거나 안내를 띄울 때 씁니다.",
+    syntax: "on [player] toggl(e|ing) sprint:",
+    examples: [
+      {
+        code: 'on sprint toggle:\n  if player is sprinting:\n    send action bar "&e달리는 중" to player',
+        description: "달리기 시작하면 액션바로 알려 줍니다."
+      },
+      {
+        code: "on sprint toggle:\n  if player is sprinting:\n    apply speed 1 to player for 30 seconds",
+        description: "달리기를 켜면 잠깐 더 빠르게 해 줍니다."
+      },
+      {
+        code: 'on sprint toggle:\n  if player is sprinting:\n    set {달리기시작::%player\'s uuid%} to now',
+        description: "달리기를 시작한 시각을 기록합니다."
+      }
+    ],
+    keywords: ["달리기", "sprint", "속도", "스태미나", "toggle"]
+  },
+  {
+    id: "event-world-change",
+    category: "event",
+    title: "on world change:",
+    feeling: "플레이어가 다른 월드로 이동할 때 발동해요. 월드마다 규칙(인벤토리 초기화·안내)을 다르게 할 때 씁니다.",
+    syntax: "on [player] world chang(e|ing):",
+    examples: [
+      {
+        code: 'on world change:\n  send "&e%player\'s world% 월드에 들어왔습니다" to player',
+        description: "이동한 월드 이름을 알려 줍니다."
+      },
+      {
+        code: "on world change:\n  if player's world is \"world_the_end\":\n    send title \"&5엔더\" with subtitle \"&7조심하세요\" to player for 3 seconds",
+        description: "엔더에 들어오면 타이틀을 띄웁니다."
+      },
+      {
+        code: "on world change:\n  set {이전월드::%player's uuid%} to previous world of player",
+        description: "이동하기 전 월드를 저장해 두었다가 돌아갈 때 씁니다."
+      }
+    ],
+    keywords: ["월드 이동", "차원", "world change", "월드", "이동"]
+  },
+  {
+    id: "event-inventory-open",
+    category: "event",
+    title: "on inventory open:",
+    feeling: "상자·화로·GUI 같은 인벤토리가 열릴 때 발동해요. 특정 상자를 못 열게 하거나, 열 때 기록을 남길 때 씁니다.",
+    syntax: "on inventory open[ed]:",
+    examples: [
+      {
+        code: 'on inventory open:\n  send "&7%event-inventory%를 열었습니다" to player',
+        description: "연 인벤토리 이름을 알려 줍니다."
+      },
+      {
+        code: 'on inventory open:\n  if name of event-inventory is "&c금지된 상자":\n    cancel event',
+        description: "이름으로 특정 상자 열기를 막습니다."
+      },
+      {
+        code: "on inventory open:\n  set {마지막상자::%player's uuid%} to location of event-block",
+        description: "연 상자의 위치를 기록합니다."
+      }
+    ],
+    keywords: ["인벤토리 열기", "상자", "inventory open", "gui", "열림"]
+  },
+  {
+    id: "event-inventory-close",
+    category: "event",
+    title: "on inventory close:",
+    feeling: "인벤토리를 닫을 때 발동해요. GUI로 정한 값을 저장하거나, 닫을 때 아이템을 정리할 때 씁니다.",
+    syntax: "on inventory clos(e|ing):",
+    examples: [
+      {
+        code: 'on inventory close:\n  if name of event-inventory is "&8설정":\n    send "&7설정을 닫았습니다" to player',
+        description: "내 GUI를 닫았을 때만 반응합니다."
+      },
+      {
+        code: "on inventory close:\n  if name of event-inventory is \"&8상점\":\n    set {상점마지막::%player's uuid%} to now",
+        description: "상점을 닫은 시각을 저장합니다."
+      },
+      {
+        code: 'on inventory close:\n  if name of event-inventory is "&8쓰레기통":\n    clear event-inventory',
+        description: "쓰레기통 GUI를 닫으면 내용을 비웁니다."
+      }
+    ],
+    keywords: ["인벤토리 닫기", "닫힘", "inventory close", "gui", "저장"]
+  },
+  {
+    id: "event-tool-change",
+    category: "event",
+    title: "on tool change:",
+    feeling: "플레이어가 손에 든 아이템을 바꿀 때 발동해요. 든 도구에 따라 정보를 보여 주거나, 잘못된 도구를 막을 때 씁니다.",
+    syntax: "on [player['s]] (tool|held item) chang(e|ing):",
+    examples: [
+      {
+        code: 'on tool change:\n  send action bar "&e%player\'s tool%" to player',
+        description: "바꾼 아이템 이름을 액션바에 보여 줍니다."
+      },
+      {
+        code: 'on tool change:\n  if player\'s tool is a diamond pickaxe:\n    send "&b다이아 곡괭이를 들었습니다" to player',
+        description: "특정 도구를 들 때만 알려 줍니다."
+      },
+      {
+        code: 'on tool change:\n  set {든것::%player\'s uuid%} to player\'s tool',
+        description: "지금 든 아이템을 변수에 저장합니다."
+      }
+    ],
+    keywords: ["도구", "손 아이템", "tool change", "held item", "장비"]
+  },
 ];

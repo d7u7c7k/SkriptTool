@@ -479,5 +479,404 @@ export const effectEntries: WikiEntry[] = [
       }
     ],
     keywords: ["gui", "인벤토리 열기", "open", "상점", "상자", "창"]
-  }
+  },
+  {
+    id: "effect-spawn",
+    category: "effect",
+    title: "spawn (몹 소환)",
+    feeling: "몹이나 엔티티를 원하는 자리에 나타나게 해요. 보스전·이벤트 장치를 만들 때 가장 먼저 쓰는 효과입니다.",
+    syntax: "(spawn|summon) <엔티티> [at <위치>]",
+    examples: [
+      {
+        code: "spawn a zombie at location of player",
+        description: "플레이어가 있는 자리에 좀비를 소환합니다."
+      },
+      {
+        code: "spawn 3 cows at location(0, 70, 0)",
+        description: "좌표를 직접 적어 여러 마리를 소환합니다."
+      },
+      {
+        code: 'set {_boss} to spawn a wither at location(0, 80, 0)\nset name of {_boss} to "&c마왕"',
+        description: "소환한 몹을 변수에 담아 이름을 바꿉니다."
+      }
+    ],
+    keywords: ["소환", "spawn", "summon", "몹", "엔티티", "보스"]
+  },
+  {
+    id: "effect-drop",
+    category: "effect",
+    title: "drop (아이템 떨어뜨리기)",
+    feeling: "아이템을 바닥에 떨어뜨려요. 죽은 자리에 보상을 두거나, 상자 대신 아이템을 흩뿌릴 때 씁니다.",
+    syntax: "drop <아이템> [at <위치>] [without velocity]",
+    examples: [
+      {
+        code: "drop 1 diamond at location of player",
+        description: "플레이어 발밑에 다이아를 떨어뜨립니다."
+      },
+      {
+        code: "drop 3 bread, 2 apple at location(0, 65, 0)",
+        description: "여러 아이템을 한 번에 떨어뜨립니다."
+      },
+      {
+        code: "drop 1 diamond at location of player without velocity",
+        description: "튀지 않고 조용히 떨어뜨립니다(전시용)."
+      }
+    ],
+    keywords: ["드롭", "떨어뜨리기", "아이템", "drop", "보상"]
+  },
+  {
+    id: "effect-lightning",
+    category: "effect",
+    title: "strike lightning (번개)",
+    feeling: "지정한 자리에 번개를 내리쳐요. 연출이나 함정에 쓰고, `with fire`가 없으니 불은 붙지 않습니다.",
+    syntax: "(create|strike) lightning [effect] [at <위치>]",
+    examples: [
+      {
+        code: "strike lightning at location of player",
+        description: "플레이어 자리에 번개를 내리칩니다."
+      },
+      {
+        code: 'on death of player:\n  strike lightning at location of victim',
+        description: "죽은 자리에 번개 연출을 넣습니다."
+      },
+      {
+        code: "strike lightning at location of target block of player",
+        description: "플레이어가 보고 있는 블록에 떨어뜨립니다."
+      }
+    ],
+    keywords: ["번개", "lightning", "연출", "벼락", "효과"]
+  },
+  {
+    id: "effect-push",
+    category: "effect",
+    title: "push (밀치기)",
+    feeling: "엔티티를 원하는 방향으로 밀어내요. 폭발·넉백·점프대 같은 움직임을 코드로 만들 때 씁니다.",
+    syntax: "(push|thrust|pull) <엔티티> [along] <방향> [[at] speed <숫자>]",
+    examples: [
+      {
+        code: "push player upwards at speed 1.5",
+        description: "플레이어를 위로 띄웁니다."
+      },
+      {
+        code: "push player in direction of player's facing at speed 2",
+        description: "보는 방향으로 밀어냅니다."
+      },
+      {
+        code: "pull player towards location(0, 65, 0) at speed 1",
+        description: "특정 좌표 쪽으로 끌어당깁니다."
+      }
+    ],
+    keywords: ["밀치기", "push", "pull", "넉백", "점프대", "움직임"]
+  },
+  {
+    id: "effect-kick",
+    category: "effect",
+    title: "kick (추방)",
+    feeling: "플레이어를 서버 접속만 끊어요. 밴과 달리 다시 들어올 수 있지만, 지금은 내보냅니다.",
+    syntax: "kick <플레이어> [by reason of <이유>]",
+    examples: [
+      {
+        code: 'kick player by reason of "잠시 점검이 있습니다"',
+        description: "이유를 남기고 내보냅니다."
+      },
+      {
+        code: 'command /경고:\n  trigger:\n    kick player by reason of "&c규칙 위반으로 내보냈습니다"',
+        description: "명령어로 추방합니다."
+      },
+      {
+        code: 'on chat:\n  if message contains "도배":\n    cancel event\n    kick player by reason of "도배 금지"',
+        description: "도배하면 채팅을 막고 내보냅니다."
+      }
+    ],
+    keywords: ["추방", "강퇴", "kick", "내보내기", "규칙"]
+  },
+  {
+    id: "effect-ban",
+    category: "effect",
+    title: "ban (차단)",
+    feeling: "플레이어를 서버에서 차단해요. 이유와 기간을 함께 적을 수 있고, 오프라인 플레이어 이름에도 쓸 수 있습니다.",
+    syntax: "ban [and kick] <플레이어/이름> [by reason of <이유>] [for <기간>]",
+    examples: [
+      {
+        code: 'ban player by reason of "핵 사용"',
+        description: "이유를 적어 차단합니다."
+      },
+      {
+        code: 'ban "Steve" by reason of "도배" for 1 day',
+        description: "이름으로 오프라인 플레이어를 하루 차단합니다."
+      },
+      {
+        code: 'command /차단 <player>:\n  permission: server.ban\n  trigger:\n    ban arg-1 by reason of "관리자 결정"',
+        description: "관리자 명령어로 차단합니다."
+      }
+    ],
+    keywords: ["차단", "밴", "ban", "제재", "기간", "관리자"],
+    versionNote: "기간을 붙이는 표기는 최근 Skript에서 정리되었습니다. 아주 오래된 버전이라면 빌드 오류가 나는지 확인하세요."
+  },
+  {
+    id: "effect-clear-inventory",
+    category: "effect",
+    title: "clear (인벤토리 비우기)",
+    feeling: "인벤토리에서 아이템을 지워요. 특정 아이템만 골라 지우거나, 통째로 비울 때 씁니다.",
+    syntax: "remove all <아이템> from <인벤토리>",
+    examples: [
+      {
+        code: "remove all diamonds from player's inventory",
+        description: "인벤토리의 다이아만 지웁니다."
+      },
+      {
+        code: "remove all items from player's inventory",
+        description: "인벤토리를 통째로 비웁니다."
+      },
+      {
+        code: "on death of player:\n  remove all items from victim's inventory",
+        description: "죽을 때 아이템이 떨어지지 않게 미리 지웁니다."
+      }
+    ],
+    keywords: ["비우기", "지우기", "clear", "remove all", "인벤토리", "아이템 삭제"]
+  },
+  {
+    id: "effect-stop-sound",
+    category: "effect",
+    title: "stop sound (소리 멈추기)",
+    feeling: "재생 중인 소리를 멈춰요. 배경 음악을 끄거나, 잘못 재생한 소리를 되돌릴 때 씁니다.",
+    syntax: "stop (all sounds|sound <이름>) [in <카테고리>] [for <플레이어>]",
+    examples: [
+      {
+        code: "stop all sounds for player",
+        description: "플레이어에게 들리는 소리를 모두 멈춥니다."
+      },
+      {
+        code: "stop sound \"music.game\" for player",
+        description: "배경 음악만 멈춥니다."
+      },
+      {
+        code: "stop all sounds in music for all players",
+        description: "모두의 음악 카테고리 소리를 끕니다."
+      }
+    ],
+    keywords: ["소리", "멈추기", "stop sound", "음악", "sound"]
+  },
+  {
+    id: "effect-hide-server-list",
+    category: "effect",
+    title: "hide player from server list",
+    feeling: "탭 목록(서버 접속자 목록)에서 플레이어를 숨겨요. 관전자·비밀 작전처럼 이름을 감출 때 씁니다.",
+    syntax: "hide <플레이어> (in|from) [the] server list",
+    examples: [
+      {
+        code: "hide player from server list",
+        description: "자신을 서버 목록에서 숨깁니다."
+      },
+      {
+        code: "on join:\n  if player is op:\n    hide player from server list",
+        description: "관리자가 접속하면 목록에서 숨깁니다."
+      },
+      {
+        code: "on quit:\n  loop all players:\n    hide loop-player from server list",
+        description: "모두를 목록에서 숨깁니다(이벤트용)."
+      }
+    ],
+    keywords: ["숨기기", "탭 목록", "server list", "hide", "관전자"],
+    versionNote: "1.19.4 이상에서 확실히 동작합니다. 그 아래 버전에서는 목록 표시가 서버 구현에 따라 달라질 수 있습니다."
+  },
+  {
+    id: "effect-apply-potion",
+    category: "effect",
+    title: "apply potion effect (물약 효과 주기)",
+    feeling: "플레이어나 몹에게 물약 효과를 걸어요. `apply 속도 2 to player for 30 seconds`처럼 읽히듯이 씁니다.",
+    syntax: "apply <물약 효과> to <엔티티> [for <기간>]",
+    examples: [
+      {
+        code: "apply speed 2 to player for 30 seconds",
+        description: "30초 동안 속도 II를 줍니다."
+      },
+      {
+        code: "apply regeneration 1 to player for 10 seconds",
+        description: "재생 효과를 10초 겁니다."
+      },
+      {
+        code: "on consume of golden apple:\n  apply absorption 2 to player for 1 minute",
+        description: "황금 사과를 먹으면 추가 흡수 체력을 줍니다."
+      }
+    ],
+    keywords: ["물약", "효과", "apply", "potion effect", "버프", "속도"]
+  },
+  {
+    id: "effect-explosion",
+    category: "effect",
+    title: "create explosion (폭발 만들기)",
+    feeling: "원하는 자리에 폭발을 일으켜요. 세기(force)로 크기를 정하고, `with fire`를 붙이면 불이 붙습니다.",
+    syntax: "create explosion (of|with) force <숫자> [at <위치>] [with fire]",
+    examples: [
+      {
+        code: "create explosion of force 2 at location of player",
+        description: "플레이어 자리에 세기 2의 폭발을 만듭니다."
+      },
+      {
+        code: "create explosion with force 1 at location of target block of player",
+        description: "보고 있는 블록에 작은 폭발을 일으킵니다."
+      },
+      {
+        code: "on death of creeper:\n  create explosion of force 4 at location of victim with fire",
+        description: "크리퍼가 죽으면 불 붙는 폭발을 남깁니다."
+      }
+    ],
+    keywords: ["폭발", "explosion", "force", "tnt", "연출", "불"]
+  },
+  {
+    id: "effect-set-slot",
+    category: "effect",
+    title: "set slot (칸에 아이템 넣기)",
+    feeling: "인벤토리의 특정 칸에 아이템을 넣어요. 상점·보상 창·메뉴 GUI를 만들 때 한 칸씩 채웁니다.",
+    syntax: "set slot <칸 번호> of <인벤토리> to <아이템>",
+    examples: [
+      {
+        code: 'set slot 0 of player\'s inventory to diamond named "&b보상"',
+        description: "인벤토리 첫 칸(0번)에 이름 붙은 다이아를 넣습니다."
+      },
+      {
+        code: "set slot 4 of {_shop} to 1 bread",
+        description: "직접 만든 인벤토리 가운데 칸에 빵을 넣습니다."
+      },
+      {
+        code: "set slot 8 of event-inventory to barrier named \"&c닫기\"",
+        description: "GUI 마지막 칸에 닫기 버튼을 넣습니다."
+      }
+    ],
+    keywords: ["칸", "슬롯", "set slot", "gui", "인벤토리", "아이템"]
+  },
+  {
+    id: "effect-dispatch-command",
+    category: "effect",
+    title: "execute command (명령어 실행)",
+    feeling: "콘솔이나 다른 플레이어의 이름으로 명령어를 실행해요. 다른 플러그인의 명령어를 코드에서 부를 때 씁니다.",
+    syntax: "execute [the] command[s] <명령어> [by <실행자>]",
+    examples: [
+      {
+        code: 'execute command "/give Steve diamond 1"',
+        description: "콘솔 권한으로 명령어를 실행합니다."
+      },
+      {
+        code: 'execute command "/spawn" by player',
+        description: "플레이어가 실행한 것처럼 명령어를 부릅니다."
+      },
+      {
+        code: 'on consume of golden apple:\n  execute command "/effect give %player\'s name% speed 30 1" by console',
+        description: "다른 플러그인 명령어를 코드에서 실행합니다."
+      }
+    ],
+    keywords: ["명령어 실행", "execute command", "console", "dispatch", "플러그인"],
+    versionNote: "예전 표기 `make player execute command \"/spawn\"`도 계속 동작하지만, 최신 Skript는 `execute command ... by player` 쪽을 권합니다."
+  },
+  {
+    id: "effect-play-sound",
+    category: "effect",
+    title: "play sound (소리 재생)",
+    feeling: "소리를 들려줘요. 누구에게·어디서·얼마나 크게 들릴지까지 한 줄로 정할 수 있습니다.",
+    syntax: "play sound <이름> [with volume <숫자>] [and pitch <숫자>] [at/to <대상>]",
+    examples: [
+      {
+        code: 'play sound "entity.experience_orb.pickup" to player',
+        description: "플레이어에게 경험치 획득 소리를 들려줍니다."
+      },
+      {
+        code: 'play sound "block.note_block.pling" with volume 0.5 and pitch 1.5 to player',
+        description: "크기와 음높이를 조절합니다."
+      },
+      {
+        code: 'on join:\n  play sound "ui.toast.challenge_complete" to player',
+        description: "접속할 때 축하 소리를 냅니다."
+      }
+    ],
+    keywords: ["소리", "재생", "play sound", "음악", "효과음", "volume"]
+  },
+  {
+    id: "effect-close-inventory",
+    category: "effect",
+    title: "close inventory (인벤토리 닫기)",
+    feeling: "열려 있는 인벤토리·GUI를 닫아요. 클릭 처리 뒤 창을 닫거나, 강제로 화면을 정리할 때 씁니다.",
+    syntax: "close <플레이어>'[s] inventory [view]",
+    examples: [
+      {
+        code: "close player's inventory",
+        description: "플레이어가 열고 있는 창을 닫습니다."
+      },
+      {
+        code: "on inventory click:\n  if name of event-inventory is \"&8상점\":\n    close player's inventory",
+        description: "상점 GUI를 클릭하면 닫습니다."
+      },
+      {
+        code: "on join:\n  close player's inventory",
+        description: "접속 직후 남아 있는 창을 정리합니다."
+      }
+    ],
+    keywords: ["닫기", "close", "inventory", "gui", "창"]
+  },
+  {
+    id: "effect-feed",
+    category: "effect",
+    title: "feed (배부르게 하기)",
+    feeling: "플레이어의 배고픔을 채워요. 회복 구역·보상·이벤트에서 체력 대신 배고픔을 다룰 때 씁니다.",
+    syntax: "feed [the] <플레이어> [by <숫자>]",
+    examples: [
+      {
+        code: "feed player",
+        description: "배고픔을 가득 채웁니다."
+      },
+      {
+        code: "feed player by 4",
+        description: "배고픔을 4만큼 채웁니다."
+      },
+      {
+        code: "on consume of cooked beef:\n  feed player by 2",
+        description: "구운 소고기를 먹으면 배고픔을 더 채워 줍니다."
+      }
+    ],
+    keywords: ["배고픔", "포만감", "feed", "음식", "회복"]
+  },
+  {
+    id: "effect-ignite",
+    category: "effect",
+    title: "ignite (불 붙이기)",
+    feeling: "엔티티나 몹에게 불을 붙여요. 함정·저주·연출에 쓰고, 기간을 정하면 그만큼 타다 꺼집니다.",
+    syntax: "(ignite|set fire to) <엔티티> [for <기간>]",
+    examples: [
+      {
+        code: "ignite player for 5 seconds",
+        description: "플레이어에게 5초 동안 불을 붙입니다."
+      },
+      {
+        code: "on damage of player:\n  if attacker is a blaze:\n    ignite victim for 3 seconds",
+        description: "블레이즈에게 맞으면 불이 붙습니다."
+      },
+      {
+        code: "ignite event-entity for 10 seconds",
+        description: "이벤트 대상에게 불을 붙입니다."
+      }
+    ],
+    keywords: ["불", "점화", "ignite", "화염", "함정"]
+  },
+  {
+    id: "effect-make-say",
+    category: "effect",
+    title: "make player say (대신 말하기)",
+    feeling: "플레이어가 채팅을 친 것처럼 말하게 해요. 연출·퀴즈·NPC 대사처럼 보이게 할 때 씁니다.",
+    syntax: "make <플레이어> (say|send [the] message[s]) <글>",
+    examples: [
+      {
+        code: 'make player say "안녕하세요!"',
+        description: "플레이어 이름으로 채팅을 보냅니다."
+      },
+      {
+        code: 'make player say "&e퀴즈: 1+1은?"',
+        description: "색을 넣어 대사처럼 보이게 합니다."
+      },
+      {
+        code: 'on join:\n  make player say "다녀왔습니다"',
+        description: "접속하면 인사하는 것처럼 보이게 합니다."
+      }
+    ],
+    keywords: ["말하기", "대신", "say", "채팅", "연출", "npc"]
+  },
 ];

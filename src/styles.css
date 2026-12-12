@@ -6715,7 +6715,8 @@ kbd {
 .wiki-entry-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 4px 7px;
   width: 100%;
   padding: 7px 9px;
   text-align: left;
@@ -6739,7 +6740,7 @@ kbd {
 }
 
 .wiki-entry-feeling {
-  flex: 1 1 auto;
+  flex: 1 1 110px;
   min-width: 0;
   color: var(--muted);
   font-size: 10.5px;
@@ -6956,6 +6957,205 @@ kbd {
 
 .wiki-empty p {
   margin: 0;
+}
+
+/* 위키 — 출처 필터 · 호환성 표시 (v2.13) */
+.wiki-filters {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.wiki-source-filter {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.wiki-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.wiki-source-chip:hover {
+  color: var(--text);
+}
+
+.wiki-source-chip.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wiki-source-count {
+  font-size: 9px;
+  opacity: 0.75;
+}
+
+.wiki-addon-select {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 10.5px;
+}
+
+.wiki-compat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wiki-compat-toggle input {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.wiki-compat-toggle.on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wiki-compat-toggle.disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.wiki-target-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.wiki-target-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wiki-target-counts {
+  display: inline-flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.wiki-target-counts em {
+  font-style: normal;
+}
+
+.wiki-target-counts em.ok {
+  color: var(--ok, #4ade80);
+}
+
+.wiki-target-counts em.warn {
+  color: var(--warning, #fbbf24);
+}
+
+.wiki-target-counts em.addon {
+  color: var(--accent);
+}
+
+.wiki-version-badge,
+.wiki-compat-badge {
+  flex: 0 0 auto;
+  max-width: 46%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wiki-version-badge {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wiki-compat-badge.ok {
+  background: var(--accent-soft);
+  color: var(--ok, #4ade80);
+}
+
+.wiki-compat-badge.warn {
+  background: var(--hover);
+  color: var(--warning, #fbbf24);
+}
+
+.wiki-compat-badge.addon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wiki-compat-badge.muted {
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.wiki-entry-addon {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 8.5px;
+  vertical-align: middle;
+}
+
+.wiki-compat-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+
+.wiki-compat-scope {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.wiki-compat-reason {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
 }
 
 /* 모달(넓은 화면) */

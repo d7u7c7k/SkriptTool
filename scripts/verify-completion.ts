@@ -171,13 +171,38 @@ import {
   wikiCategoryLabel,
   type WikiCategory
 } from "../src/wiki/types";
-import { checkWikiData, findWikiEntry, wikiCategoryTotals, wikiEntries, wikiEntriesOf } from "../src/wiki/wikiData";
+import {
+  addonWikiEntries,
+  checkWikiData,
+  coreWikiEntries,
+  findWikiEntry,
+  wikiCategoryTotals,
+  wikiEntries,
+  wikiEntriesOf
+} from "../src/wiki/wikiData";
+import {
+  canFilterByCompatibility,
+  effectiveWikiCompatibility,
+  judgeWikiEntry,
+  wikiAddonId,
+  wikiAddonPackage,
+  wikiCompatibilityCounts,
+  wikiTargetLabel,
+  wikiVersionBadge,
+  type WikiTarget
+} from "../src/wiki/compatibility";
+import { WikiBrowser } from "../src/wiki/WikiBrowser";
+import { findNewerSyntaxRule } from "../src/catalog/versionSyntax";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   filterWikiEntries,
   matchesWikiQuery,
   normalizeWikiQuery,
+  wikiAddonNames,
   wikiCategoryCounts,
-  wikiSearchHints
+  wikiSearchHints,
+  wikiSourceCounts
 } from "../src/wiki/search";
 import fs from "node:fs";
 import os from "node:os";
@@ -3569,8 +3594,463 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.12.0이다", pkg.version === "2.12.0", pkg.version);
+  check("패키지 버전이 2.13.0이다", pkg.version === "2.13.0", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
+}
+
+// ── 34. 문법 위키 확장 · 버전 호환 체크 · 애드온 문법 (v2.13) ─────────────
+section("34. 문법 위키 확장 · 호환성 · 애드온 문법");
+{
+  const readSource = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+
+  // 34-1 수록량 (코어 110+ · 애드온 35+ · 카테고리별 최소)
+  const coreCounts = wikiCategoryCounts(coreWikiEntries);
+  const addonCounts = wikiCategoryCounts(addonWikiEntries);
+  const coreMinimums: Array<[WikiCategory, number]> = [
+    ["event", 28],
+    ["effect", 36],
+    ["condition", 22],
+    ["expression", 28],
+    ["structure", 15]
+  ];
+  check(`코어 문법이 110개 이상이다 (${coreWikiEntries.length}개)`, coreWikiEntries.length >= 110, String(coreWikiEntries.length));
+  check(`애드온 문법이 35개 이상이다 (${addonWikiEntries.length}개)`, addonWikiEntries.length >= 35, String(addonWikiEntries.length));
+  check(
+    `코어 카테고리 5종이 최소 수량을 넘긴다 (${coreMinimums
+      .map(([category, minimum]) => `${category} ${coreCounts[category]}/${minimum}`)
+      .join(" · ")})`,
+    coreMinimums.every(([category, minimum]) => coreCounts[category] >= minimum),
+    coreMinimums.filter(([category, minimum]) => coreCounts[category] < minimum).map(([category]) => category).join(", ")
+  );
+  check(
+    "애드온 문법도 다섯 갈래에 모두 흩어져 있다",
+    WIKI_CATEGORIES.every((category) => addonCounts[category.id] > 0),
+    WIKI_CATEGORIES.map((category) => `${category.id} ${addonCounts[category.id]}`).join(" · ")
+  );
+  check(
+    "코어 + 애드온 = 전체 항목 수",
+    coreWikiEntries.length + addonWikiEntries.length === wikiEntries.length &&
+      coreWikiEntries.every((entry) => !entry.addon) &&
+      addonWikiEntries.every((entry) => Boolean(entry.addon))
+  );
+
+  // 34-2 애드온 이름이 카탈로그와 맞물린다 (확장 패널·자동완성과 같은 애드온)
+  const addonNamesInWiki = [...new Set(addonWikiEntries.map((entry) => entry.addon!))];
+  check(
+    `애드온 문법에 등장하는 애드온 ${addonNamesInWiki.length}종이 모두 카탈로그에 있다`,
+    addonNamesInWiki.every((name) => Boolean(wikiAddonPackage({ id: "probe", category: "effect", title: "", feeling: "", syntax: "", examples: [], keywords: [], addon: name }))),
+    addonNamesInWiki.filter((name) => !addonPackages.some((addon) => addon.name === name)).join(", ")
+  );
+  check(
+    "위키 애드온 이름 표기가 addons.ts 의 이름과 글자까지 같다",
+    addonNamesInWiki.every((name) => addonPackages.some((addon) => addon.name === name))
+  );
+  check(
+    "요구된 애드온(NameTag·SkBee·skript-gui·SkQuery·skript-yaml·skript-db·DiSky)이 모두 실려 있다",
+    ["SkriptTool NameTag", "SkBee", "skript-gui", "SkQuery", "skript-yaml", "skript-db", "DiSky"].every((name) =>
+      addonNamesInWiki.includes(name)
+    ),
+    addonNamesInWiki.join(", ")
+  );
+  check(
+    "구형(legacy) 애드온 TuSKE·Skellett·SkRayFall 도 문법과 함께 실려 있다",
+    ["TuSKe", "Skellett", "SkRayFall"].every((name) => addonNamesInWiki.includes(name)),
+    addonNamesInWiki.join(", ")
+  );
+  check(
+    "모든 카탈로그 애드온의 문법이 하나 이상 있다 (커스텀 제외)",
+    addonPackages.every((addon) => addonWikiEntries.some((entry) => wikiAddonId(entry) === addon.id)),
+    addonPackages.filter((addon) => !addonWikiEntries.some((entry) => wikiAddonId(entry) === addon.id)).map((addon) => addon.name).join(", ")
+  );
+  check(
+    "애드온 문법 id 가 애드온 id 와 겹치지 않는다 (카탈로그 id 재사용 금지)",
+    addonWikiEntries.every((entry) => !addonPackages.some((addon) => addon.id === entry.id))
+  );
+
+  // 34-3 요구된 문법이 실제로 들어 있다
+  const hasSyntax = (needle: string) =>
+    addonWikiEntries.some(
+      (entry) =>
+        entry.title.includes(needle) ||
+        entry.syntax.includes(needle) ||
+        entry.examples.some((example) => example.code.includes(needle))
+    );
+  const requiredSyntax: Array<[string, string]> = [
+    ["nametag prefix", "NameTag 접두사"],
+    ["reset nametag", "NameTag 초기화"],
+    ["nbt of", "SkBee NBT"],
+    ["bossbar", "SkBee 보스바"],
+    ["register shaped recipe", "SkBee 조합법"],
+    ["virtual chest inventory", "SkBee 가상 인벤토리"],
+    ["bound ", "SkBee 영역"],
+    ["create a gui", "skript-gui 생성"],
+    ["make gui slot", "skript-gui 슬롯"],
+    ["open last gui", "skript-gui 열기"],
+    ["format slot", "SkQuery format slot"],
+    ["evaluate", "SkQuery evaluate"],
+    ["load yaml", "skript-yaml 불러오기"],
+    ["yaml value", "skript-yaml 값"],
+    ["save yaml", "skript-yaml 저장"],
+    ["execute", "skript-db 쿼리"],
+    ["async", "skript-db 비동기"],
+    ["slash command", "DiSky 슬래시 명령어"],
+    ["post", "DiSky 메시지 전송"],
+    ["embed", "DiSky 임베드"],
+    ["hologram", "Skellett 홀로그램"],
+    ["custom inventory", "TuSKE 인벤토리"],
+    ["send title", "SkRayFall 타이틀"]
+  ];
+  const missingSyntax = requiredSyntax.filter(([needle]) => !hasSyntax(needle));
+  check(
+    `요구 문법 ${requiredSyntax.length}종이 위키에 들어 있다`,
+    missingSyntax.length === 0,
+    missingSyntax.map(([, label]) => label).join(", ")
+  );
+
+  // 34-4 코어 확장 문법 (이벤트·효과·조건·표현식·구조)
+  const coreByTitle = new Map(coreWikiEntries.map((entry) => [entry.title, entry]));
+  const requiredCore: string[] = [
+    "on portal:",
+    "on consume:",
+    "on craft:",
+    "on projectile hit:",
+    "on weather change:",
+    "on command:",
+    "on explode:",
+    "on target:",
+    "on tame:",
+    "on sneak toggle:",
+    "on sprint toggle:",
+    "spawn (몹 소환)",
+    "strike lightning (번개)",
+    "push (밀치기)",
+    "kick (추방)",
+    "ban (차단)",
+    "stop sound (소리 멈추기)",
+    "apply potion effect (물약 효과 주기)",
+    "create explosion (폭발 만들기)",
+    "set slot (칸에 아이템 넣기)",
+    "is flying",
+    "is on ground",
+    "is in water (물·용암 속)",
+    "is burning",
+    "has cooldown",
+    "can hold (자리 있는지)",
+    "is sleeping",
+    "is sprinting",
+    "is valid",
+    "world (월드)",
+    "target block (보고 있는 블록)",
+    "block above / below (위·아래 블록)",
+    "all players (모든 플레이어)",
+    "offline player (오프라인 플레이어)",
+    "max health (최대 체력)",
+    "food level (배고픔)",
+    "now (지금 시각)",
+    "difference (차이)",
+    "colored / uncolored (색 코드)",
+    "length of (글자 수)",
+    "split (나누기)",
+    "location of (위치)",
+    "distance between (거리)",
+    "on script unload:",
+    "local function:",
+    "return (값 돌려주기)",
+    "continue (다음 반복으로)",
+    "stop / exit (트리거 끝내기)",
+    "every ... in world:"
+  ];
+  const missingCore = requiredCore.filter((title) => !coreByTitle.has(title));
+  check(
+    `요구 코어 문법 ${requiredCore.length}종이 위키에 들어 있다`,
+    missingCore.length === 0,
+    missingCore.join(", ")
+  );
+  check(
+    "코어 문법에는 addon 이 비어 있다 (애드온 없이 쓰는 문법)",
+    coreWikiEntries.every((entry) => entry.addon === undefined)
+  );
+
+  // 34-5 버전 호환성 판정
+  const project = (minecraftVersion: string, skriptVersion: string, addonIds: string[] = [], addonNames: string[] = []): WikiTarget => ({
+    label: "테스트 프로젝트",
+    minecraftVersion,
+    skriptVersion,
+    addonIds,
+    addonNames
+  });
+  const skbeeNbt = addonWikiEntries.find((entry) => entry.id === "skbee-nbt")!;
+  const skbeeComponents = addonWikiEntries.find((entry) => entry.id === "skbee-item-component")!;
+  const nametagSet = addonWikiEntries.find((entry) => entry.id === "nametag-set")!;
+  const tuskeInventory = addonWikiEntries.find((entry) => entry.id === "tuske-custom-inventory")!;
+  const plainCore = findWikiEntry("effect-send")!;
+
+  check(
+    "애드온이 없으면 애드온 문법은 '필요'로 판정한다",
+    judgeWikiEntry(skbeeNbt, project("1.21.4", "2.10.0")).status === "addon",
+    judgeWikiEntry(skbeeNbt, project("1.21.4", "2.10.0")).label
+  );
+  check(
+    "'필요' 안내에 애드온 이름이 보인다",
+    judgeWikiEntry(skbeeNbt, project("1.21.4", "2.10.0")).label.includes("SkBee")
+  );
+  check(
+    "애드온을 추가하면 코어처럼 호환으로 판정한다",
+    judgeWikiEntry(skbeeNbt, project("1.21.4", "2.10.0", ["skbee"])).status === "ok",
+    judgeWikiEntry(skbeeNbt, project("1.21.4", "2.10.0", ["skbee"])).label
+  );
+  check(
+    "커스텀 애드온 이름으로도 그 문법이 열린다",
+    judgeWikiEntry(skbeeNbt, project("1.21.4", "2.10.0", [], ["SkBee"])).status === "ok"
+  );
+  check(
+    "코어 문법은 애드온 없이 항상 호환이다",
+    judgeWikiEntry(plainCore, project("1.21.4", "2.10.0")).status === "ok" &&
+      judgeWikiEntry(plainCore, project("26.4", "2.17.2")).status === "ok"
+  );
+  check(
+    "항목별 버전 범위가 애드온 범위보다 좁으면 그 범위로 경고한다 (item component: MC 1.20.5+)",
+    judgeWikiEntry(skbeeComponents, project("1.20.4", "2.10.0", ["skbee"])).status === "version" &&
+      judgeWikiEntry(skbeeComponents, project("1.20.4", "2.10.0", ["skbee"])).label.includes("1.20.5"),
+    judgeWikiEntry(skbeeComponents, project("1.20.4", "2.10.0", ["skbee"])).label
+  );
+  check(
+    "버전이 맞으면 그 항목도 호환으로 돌아온다",
+    judgeWikiEntry(skbeeComponents, project("1.21.4", "2.10.0", ["skbee"])).status === "ok"
+  );
+  check(
+    "Skript 버전이 모자라면 Skript 경고가 나온다 (NameTag: 2.7.3+)",
+    judgeWikiEntry(nametagSet, project("1.21.4", "2.6.0", ["skripttool-nametag"])).status === "version" &&
+      judgeWikiEntry(nametagSet, project("1.21.4", "2.6.0", ["skripttool-nametag"])).label.includes("Skript"),
+    judgeWikiEntry(nametagSet, project("1.21.4", "2.6.0", ["skripttool-nametag"])).label
+  );
+  check(
+    "구형 애드온은 최신 버전에서 '구형 권장'으로 경고한다 (TuSKE @ 26.4)",
+    judgeWikiEntry(tuskeInventory, project("26.4", "2.17.2", ["tuske"])).status === "version" &&
+      judgeWikiEntry(tuskeInventory, project("26.4", "2.17.2", ["tuske"])).label.includes("구형"),
+    judgeWikiEntry(tuskeInventory, project("26.4", "2.17.2", ["tuske"])).label
+  );
+  check(
+    "판정 기준이 없으면 억지로 경고하지 않는다 (unknown)",
+    judgeWikiEntry(skbeeNbt, null).status === "unknown" && judgeWikiEntry(tuskeInventory, undefined).status === "unknown"
+  );
+  check("판정 기준이 없어도 지원 범위 배지는 남는다", wikiVersionBadge(skbeeNbt).includes("MC") && wikiVersionBadge(nametagSet).includes("Skript"));
+  check("구형 애드온 배지에 '구형 전용'이 붙는다", wikiVersionBadge(tuskeInventory).includes("구형 전용"), wikiVersionBadge(tuskeInventory));
+  check(
+    "지원 범위 배지가 min/max 를 읽을 수 있게 적는다",
+    wikiVersionBadge(skbeeComponents).includes("1.20.5+") && wikiVersionBadge(tuskeInventory).includes("1.19.5")
+  );
+  check(
+    "애드온 범위를 물려받는다 (compatibility 를 적지 않은 항목)",
+    effectiveWikiCompatibility(nametagSet).minecraft?.min === "1.19.4" &&
+      effectiveWikiCompatibility(nametagSet).skript?.min === "2.7.3" &&
+      effectiveWikiCompatibility(skbeeComponents).minecraft?.min === "1.20.5"
+  );
+  check(
+    "판정 요약이 실제 개수와 맞는다",
+    (() => {
+      const counts = wikiCompatibilityCounts(wikiEntries, project("1.21.4", "2.10.0"));
+      return counts.ok + counts.version + counts.addon + counts.unknown === wikiEntries.length;
+    })()
+  );
+  check(
+    "판정 기준 한 줄에 버전과 애드온 수가 보인다",
+    wikiTargetLabel(project("1.21.4", "2.10.0", ["skbee"])).includes("MC 1.21.4") &&
+      wikiTargetLabel(project("1.21.4", "2.10.0", ["skbee"])).includes("애드온 1개"),
+    wikiTargetLabel(project("1.21.4", "2.10.0", ["skbee"]))
+  );
+  check(
+    "기준이 없으면 필터를 켤 수 없다고 알려 준다",
+    !canFilterByCompatibility(null) && !canFilterByCompatibility({ addonIds: ["skbee"] }) && canFilterByCompatibility(project("1.21.4", "2.10.0"))
+  );
+
+  // 34-6 필터 (출처 · 애드온별 · 호환만)
+  const sourceCounts = wikiSourceCounts(wikiEntries);
+  check(
+    "출처 필터: 코어/애드온 개수가 데이터와 맞는다",
+    sourceCounts.core === coreWikiEntries.length && sourceCounts.addon === addonWikiEntries.length,
+    `${sourceCounts.core}/${sourceCounts.addon}`
+  );
+  check(
+    "출처 필터 '코어'는 애드온 문법을 빼고 준다",
+    filterWikiEntries(wikiEntries, { category: "all", query: "", source: "core" }).every((entry) => !entry.addon)
+  );
+  check(
+    "출처 필터 '애드온'은 애드온 문법만 준다",
+    filterWikiEntries(wikiEntries, { category: "all", query: "", source: "addon" }).every((entry) => Boolean(entry.addon))
+  );
+  check("애드온 목록을 이름·개수로 보여 준다", wikiAddonNames(wikiEntries).length === addonNamesInWiki.length && wikiAddonNames(wikiEntries)[0].count > 0);
+  check(
+    "애드온별 필터가 그 애드온 문법만 남긴다",
+    filterWikiEntries(wikiEntries, { category: "all", query: "", source: "addon", addonName: "SkBee" }).every(
+      (entry) => entry.addon === "SkBee"
+    )
+  );
+  check(
+    "애드온별 필터와 검색어를 같이 쓸 수 있다",
+    filterWikiEntries(wikiEntries, { category: "all", query: "nbt", source: "addon", addonName: "SkBee" }).some((entry) => entry.id === "skbee-nbt")
+  );
+  check(
+    "'현재 버전 호환만'을 켜면 호환 항목만 남는다",
+    (() => {
+      const target = project("1.21.4", "2.10.0", ["skbee"]);
+      const only = filterWikiEntries(wikiEntries, { category: "all", query: "", onlyCompatible: true, target });
+      return only.length > 0 && only.every((entry) => judgeWikiEntry(entry, target).status === "ok") && only.length < wikiEntries.length;
+    })()
+  );
+  check(
+    "'호환만'을 켜면 애드온이 없는 프로젝트에서 SkBee 문법이 빠진다",
+    !filterWikiEntries(wikiEntries, { category: "all", query: "", onlyCompatible: true, target: project("1.21.4", "2.10.0") }).some(
+      (entry) => entry.addon === "SkBee"
+    )
+  );
+  check(
+    "판정 기준이 없으면 '호환만'을 켜도 전부 보여 준다 (필터 무시)",
+    filterWikiEntries(wikiEntries, { category: "all", query: "", onlyCompatible: true, target: null }).length === wikiEntries.length
+  );
+
+  // 34-7 versionSyntax 규칙과 위키 compatibility 의 일치
+  const ruleEntries = wikiEntries.filter((entry) => entry.syntaxRule);
+  check("versionSyntax 규칙을 가리키는 위키 항목이 3개 이상 있다", ruleEntries.length >= 3, String(ruleEntries.length));
+  check(
+    "가리킨 규칙이 모두 존재하고 최소 버전이 같다",
+    ruleEntries.every((entry) => {
+      const rule = findNewerSyntaxRule(entry.syntaxRule!);
+      if (!rule) {
+        return false;
+      }
+      if (rule.minSkript && effectiveWikiCompatibility(entry).skript?.min !== rule.minSkript) {
+        return false;
+      }
+      if (rule.minMinecraft && effectiveWikiCompatibility(entry).minecraft?.min !== rule.minMinecraft) {
+        return false;
+      }
+      return true;
+    }),
+    ruleEntries
+      .filter((entry) => {
+        const rule = findNewerSyntaxRule(entry.syntaxRule!);
+        if (!rule) {
+          return true;
+        }
+        return (
+          (rule.minSkript && entry.compatibility?.skript?.min !== rule.minSkript) ||
+          (rule.minMinecraft && entry.compatibility?.minecraft?.min !== rule.minMinecraft)
+        );
+      })
+      .map((entry) => entry.id)
+      .join(", ")
+  );
+  check(
+    "규칙에 걸린 문법이 실제로 그 버전에서 경고로 잡힌다 (switch @ 2.9)",
+    judgeWikiEntry(findWikiEntry("structure-switch")!, project("1.21.4", "2.9.0")).status === "version" &&
+      judgeWikiEntry(findWikiEntry("structure-switch")!, project("1.21.4", "2.10.0")).status === "ok"
+  );
+  check(
+    "헥스 색상은 MC 1.16 미만에서 경고한다",
+    judgeWikiEntry(findWikiEntry("expression-hex-color")!, project("1.15", "2.10.0")).status === "version" &&
+      judgeWikiEntry(findWikiEntry("expression-hex-color")!, project("1.20", "2.10.0")).status === "ok"
+  );
+  check(
+    "MiniMessage 는 Skript 2.11 미만에서 경고한다",
+    judgeWikiEntry(findWikiEntry("expression-minimessage")!, project("1.21.4", "2.10.0")).status === "version" &&
+      judgeWikiEntry(findWikiEntry("expression-minimessage")!, project("1.21.4", "2.11.0")).status === "ok"
+  );
+
+  // 34-8 화면 연결 (App · 런처 · 패널 · 모달 · 스타일)
+  const appSource = readSource("src/App.tsx");
+  const launcherSource = readSource("src/launcher/LauncherScreen.tsx");
+  const panelSource = readSource("src/wiki/WikiPanel.tsx");
+  const dialogSource = readSource("src/wiki/WikiDialog.tsx");
+  const browserSource = readSource("src/wiki/WikiBrowser.tsx");
+  const styleSource = readSource("src/styles.css");
+  const readmeSource = readSource("README.md");
+  check(
+    "App 이 프로젝트 버전·애드온으로 위키 판정 기준을 만든다",
+    appSource.includes("projectWikiTarget") &&
+      appSource.includes("addonIds: environment.addons") &&
+      appSource.includes("skriptVersion: environment.skriptVersion")
+  );
+  check(
+    "App 이 위키 패널·모달에 그 기준을 넘긴다",
+    appSource.includes("target={projectWikiTarget}") && appSource.includes("target={projectWikiTarget ?? launcherWikiTarget")
+  );
+  check(
+    "런처도 기본 버전(최신 MC·Skript)을 기준으로 넘긴다",
+    launcherSource.includes("wikiTarget") && launcherSource.includes("onOpenWiki(wikiTarget)") && appSource.includes("wikiTarget={defaultWikiTarget}")
+  );
+  check("패널·모달이 target 을 그대로 전달한다", panelSource.includes("target={target}") && dialogSource.includes("target={target}"));
+  check(
+    "위키 화면이 지원 범위 배지·호환 배지를 그린다",
+    browserSource.includes("wiki-version-badge") && browserSource.includes("wiki-compat-badge") && browserSource.includes("judgeWikiEntry")
+  );
+  check(
+    "위키 화면에 출처 필터와 '현재 버전 호환만' 토글이 있다",
+    browserSource.includes("wiki-source-chip") && browserSource.includes("현재 버전 호환만") && browserSource.includes("wiki-compat-toggle")
+  );
+  check(
+    "호환 배지·필터 스타일이 테마 변수로 있다",
+    [".wiki-source-chip", ".wiki-compat-toggle", ".wiki-target-line", ".wiki-version-badge", ".wiki-compat-badge.ok", ".wiki-compat-reason"].every(
+      (selector) => styleSource.includes(selector)
+    )
+  );
+  check("README 에 애드온 문법·버전 호환 안내가 있다", readmeSource.includes("애드온 문법") && readmeSource.includes("호환"));
+
+  // 34-9 react-dom/server 렌더 스모크 (확장된 위키 UI 가 예외 없이 그려지는가)
+  const renderWiki = (target: WikiTarget | null): string =>
+    renderToStaticMarkup(
+      React.createElement(WikiBrowser, {
+        target,
+        wide: true,
+        initialCategory: "all" as const,
+        initialQuery: ""
+      })
+    );
+  let markup = "";
+  let renderError = "";
+  try {
+    markup = renderWiki(project("1.21.4", "2.10.0"));
+  } catch (error) {
+    renderError = error instanceof Error ? error.message : String(error);
+  }
+  check("확장된 위키 화면이 서버 렌더에서 예외 없이 그려진다", renderError === "" && markup.length > 2000, renderError);
+  check(
+    "렌더 결과에 출처 필터와 호환 안내가 보인다",
+    markup.includes("현재 버전 호환만") && markup.includes("wiki-source-chip") && markup.includes("판정 기준")
+  );
+  check(
+    "애드온이 없는 프로젝트 렌더에 '필요(미선택)' 안내가 나온다",
+    markup.includes("필요 (미선택)"),
+    markup.includes("SkBee 필요") ? "SkBee 안내 있음" : "안내 없음"
+  );
+  check(
+    "애드온을 넣은 렌더에는 그 문법이 호환으로 나온다",
+    (() => {
+      const withAddons = renderWiki(project("1.21.4", "2.10.0", ["skbee", "skript-gui"]));
+      return withAddons.includes("✓ 현재 버전 호환") && !withAddons.includes("SkBee 필요 (미선택)");
+    })()
+  );
+  check(
+    "판정 기준이 없어도(런처 기본값 없음) 렌더가 깨지지 않는다",
+    (() => {
+      try {
+        const bare = renderWiki(null);
+        return bare.includes("wiki-browser") && !bare.includes("판정 기준");
+      } catch {
+        return false;
+      }
+    })()
+  );
+  check(
+    "구형 애드온 문법이 렌더에서 구형 경고를 단다",
+    renderWiki(project("26.4", "2.17.2")).includes("구형")
+  );
 }
 
 runServerVerification()

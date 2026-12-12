@@ -269,5 +269,269 @@ export const conditionEntries: WikiEntry[] = [
       }
     ],
     keywords: ["살아 있음", "alive", "죽음", "엔티티", "안전장치"]
-  }
+  },
+  {
+    id: "condition-flying",
+    category: "condition",
+    title: "is flying",
+    feeling: "지금 날고 있는지 판단해요. 비행 금지 구역이나 엘리트라 이동을 막을 때 씁니다.",
+    syntax: "%players% (is|are) flying",
+    examples: [
+      {
+        code: 'on move:\n  if player is flying:\n    send action bar "&c여기서는 날 수 없습니다" to player',
+        description: "날고 있으면 액션바로 경고합니다."
+      },
+      {
+        code: "on move:\n  if player is flying:\n    cancel event",
+        description: "날아서 움직이는 것을 막습니다."
+      },
+      {
+        code: "if player is not flying:\n  send \"&7땅에 있습니다\" to player",
+        description: "`is not`으로 반대 경우를 확인합니다."
+      }
+    ],
+    keywords: ["날기", "비행", "flying", "fly", "이동 제한"]
+  },
+  {
+    id: "condition-on-ground",
+    category: "condition",
+    title: "is on ground",
+    feeling: "발이 땅에 닿아 있는지 판단해요. 점프·낙하 함정이나 대기 상태 확인에 씁니다.",
+    syntax: "%entities% (is|are) on [the] ground",
+    examples: [
+      {
+        code: 'on move:\n  if player is on ground:\n    send action bar "&a착지" to player',
+        description: "땅에 닿으면 액션바로 알려 줍니다."
+      },
+      {
+        code: "on move:\n  if player is not on ground:\n    apply slow falling 1 to player for 1 second",
+        description: "공중에 있으면 천천히 떨어지게 합니다."
+      },
+      {
+        code: "if player is on ground:\n  set {착지::%player's uuid%} to true",
+        description: "착지 상태를 변수에 남깁니다."
+      }
+    ],
+    keywords: ["땅", "지면", "on ground", "착지", "점프", "공중"]
+  },
+  {
+    id: "condition-in-liquid",
+    category: "condition",
+    title: "is in water (물·용암 속)",
+    feeling: "물이나 용암, 거품 기둥 속에 있는지 판단해요. 수영장·익사 방지·용암 함정에 씁니다.",
+    syntax: "%entities% (is|are) in (water|lava|[a] bubble column|rain)",
+    examples: [
+      {
+        code: 'on move:\n  if player is in water:\n    send action bar "&b물속" to player',
+        description: "물속에 들어가면 알려 줍니다."
+      },
+      {
+        code: "on move:\n  if player is in lava:\n    apply fire resistance 1 to player for 5 seconds",
+        description: "용암에 빠지면 잠깐 화염 저항을 줍니다."
+      },
+      {
+        code: "on move:\n  if player is in water:\n    set {수영중::%player's uuid%} to true",
+        description: "물속 상태를 변수에 저장합니다."
+      }
+    ],
+    keywords: ["물", "물속", "용암", "in water", "수영", "익사"]
+  },
+  {
+    id: "condition-burning",
+    category: "condition",
+    title: "is burning",
+    feeling: "불이 붙어 있는지 판단해요. 불 붙은 동안만 효과를 주거나, 불을 꺼 주는 장치에 씁니다.",
+    syntax: "%entities% (is|are) (burning|ignited|on fire)",
+    examples: [
+      {
+        code: 'on damage:\n  if victim is burning:\n    send "&c불에 타고 있습니다!" to victim',
+        description: "불 붙은 채로 맞으면 알려 줍니다."
+      },
+      {
+        code: "on move:\n  if player is burning:\n    extinguish player",
+        description: "불이 붙으면 바로 꺼 줍니다."
+      },
+      {
+        code: "on move:\n  if player is burning:\n    apply regeneration 1 to player for 2 seconds",
+        description: "불 붙은 동안 잠깐 회복을 줍니다."
+      }
+    ],
+    keywords: ["불", "화상", "burning", "on fire", "용암", "불끄기"]
+  },
+  {
+    id: "condition-has-cooldown",
+    category: "condition",
+    title: "has cooldown",
+    feeling: "아이템 쿨타임이 남아 있는지 판단해요. 같은 아이템을 연달아 쓰지 못하게 할 때 씁니다.",
+    syntax: "%players% (has|have) [an item] cooldown (on|for) <아이템>",
+    examples: [
+      {
+        code: 'on rightclick with blaze rod:\n  if player has cooldown on blaze rod:\n    cancel event\n    send "&7아직 쿨타임입니다" to player',
+        description: "쿨타임이면 사용을 막습니다."
+      },
+      {
+        code: 'on rightclick with blaze rod:\n  set cooldown of blaze rod for player to 5 seconds',
+        description: "사용하면 5초 쿨타임을 겁니다."
+      },
+      {
+        code: "if player does not have cooldown on blaze rod:\n  send \"&a지금 쓸 수 있습니다\" to player",
+        description: "쿨타임이 없을 때만 안내합니다."
+      }
+    ],
+    keywords: ["쿨타임", "cooldown", "재사용", "대기", "아이템"]
+  },
+  {
+    id: "condition-can-hold",
+    category: "condition",
+    title: "can hold (자리 있는지)",
+    feeling: "인벤토리에 그 아이템이 들어갈 자리가 있는지 판단해요. 보상을 주기 전에 확인하면 아이템이 사라지지 않습니다.",
+    syntax: "%inventories% (can hold|ha(s|ve) [enough] space for) <아이템>",
+    examples: [
+      {
+        code: 'if player\'s inventory can hold 1 diamond:\n  give 1 diamond to player',
+        description: "자리가 있을 때만 보상을 줍니다."
+      },
+      {
+        code: 'if player\'s inventory cannot hold 1 diamond:\n  send "&c인벤토리를 비워 주세요" to player',
+        description: "자리가 없으면 안내만 합니다."
+      },
+      {
+        code: 'on break of diamond ore:\n  if player\'s inventory can hold 1 diamond:\n    give 1 diamond to player',
+        description: "캘 때 자리가 있으면 보너스를 줍니다."
+      }
+    ],
+    keywords: ["자리", "공간", "can hold", "인벤토리", "가득", "보상"]
+  },
+  {
+    id: "condition-sleeping",
+    category: "condition",
+    title: "is sleeping",
+    feeling: "지금 침대에서 자고 있는지 판단해요. 잠든 사람에게만 효과를 주거나, 잠을 깨울 때 씁니다.",
+    syntax: "%living entities% (is|are) sleeping",
+    examples: [
+      {
+        code: 'on move:\n  if player is sleeping:\n    send action bar "&7자는 중" to player',
+        description: "자는 동안 상태를 보여 줍니다."
+      },
+      {
+        code: "every 10 seconds:\n  loop all players:\n    if loop-player is sleeping:\n      apply regeneration 1 to loop-player for 5 seconds",
+        description: "자는 사람에게만 회복을 줍니다."
+      },
+      {
+        code: 'command /깨우기:\n  trigger:\n    loop all players:\n      if loop-player is sleeping:\n        send "&e일어날 시간입니다" to loop-player',
+        description: "자는 사람에게만 알립니다."
+      }
+    ],
+    keywords: ["잠", "수면", "sleeping", "침대", "자는 중"]
+  },
+  {
+    id: "condition-sprinting",
+    category: "condition",
+    title: "is sprinting",
+    feeling: "달리는 중인지 판단해요. 달릴 때만 스태미나를 줄이거나, 특정 구간에서 달리기를 제한할 때 씁니다.",
+    syntax: "%players% (is|are) sprinting",
+    examples: [
+      {
+        code: 'on move:\n  if player is sprinting:\n    send action bar "&e달리는 중" to player',
+        description: "달리는 동안 액션바를 띄웁니다."
+      },
+      {
+        code: "on move:\n  if player is sprinting and player is in water:\n    cancel event",
+        description: "물속에서 달리기를 막습니다."
+      },
+      {
+        code: "on move:\n  if player is not sprinting:\n    stop",
+        description: "달리지 않으면 아래 코드를 건너뜁니다(부하 줄이기)."
+      }
+    ],
+    keywords: ["달리기", "sprinting", "스프린트", "속도", "이동"]
+  },
+  {
+    id: "condition-valid",
+    category: "condition",
+    title: "is valid",
+    feeling: "그 대상이 아직 살아 있는(유효한) 객체인지 판단해요. 이미 사라진 엔티티를 건드려 오류가 나는 것을 막습니다.",
+    syntax: "%entities/scripts% (is|are) valid",
+    examples: [
+      {
+        code: "if {_boss} is valid:\n  send \"&c보스가 아직 살아 있습니다\" to all players",
+        description: "보스가 살아 있을 때만 안내합니다."
+      },
+      {
+        code: "if {_zombie} is not valid:\n  stop",
+        description: "이미 사라진 엔티티면 아래 코드를 실행하지 않습니다."
+      },
+      {
+        code: "on damage:\n  if attacker is valid:\n    send \"&7공격자: %attacker%\" to victim",
+        description: "공격자가 살아 있을 때만 이름을 보여 줍니다."
+      }
+    ],
+    keywords: ["유효", "valid", "살아 있음", "오류 방지", "엔티티"]
+  },
+  {
+    id: "condition-world-environment",
+    category: "condition",
+    title: "world environment is (월드 종류)",
+    feeling: "그 월드가 일반·네더·엔더 중 무엇인지 판단해요. 차원에 따라 규칙을 다르게 할 때 씁니다.",
+    syntax: "[the] [world] environment of <월드> is <normal|nether|the end>",
+    examples: [
+      {
+        code: 'on world change:\n  if environment of player\'s world is nether:\n    send "&c네더에 들어왔습니다" to player',
+        description: "네더로 이동하면 알려 줍니다."
+      },
+      {
+        code: 'on join:\n  if environment of player\'s world is the end:\n    send "&5엔더에서는 침대를 쓰지 마세요" to player',
+        description: "엔더에서만 주의 문구를 띄웁니다."
+      },
+      {
+        code: 'if environment of player\'s world is normal:\n  send "&a평화로운 월드입니다" to player',
+        description: "일반 월드인지 확인합니다."
+      }
+    ],
+    keywords: ["월드", "차원", "environment", "네더", "엔더", "normal"]
+  },
+  {
+    id: "condition-within-radius",
+    category: "condition",
+    title: "is within radius (거리 안)",
+    feeling: "그 위치가 어떤 지점에서 몇 블록 안에 있는지 판단해요. 구역·폭발 범위·상점 거리 제한에 씁니다.",
+    syntax: "%locations% (is|are) within <숫자> blocks (around|of) <위치>",
+    examples: [
+      {
+        code: "if location of player is within 10 blocks of location(0, 65, 0):\n  send \"&a중앙 광장에 있습니다\" to player",
+        description: "중앙에서 10블록 안인지 확인합니다."
+      },
+      {
+        code: 'on break:\n  if location of event-block is within 5 blocks of location(0, 65, 0):\n    cancel event\n    send "&c이 구역은 보호됩니다" to player',
+        description: "보호 구역 안의 블록 캐기를 막습니다."
+      },
+      {
+        code: "on move:\n  if player is within 3 blocks of {_npc}:\n    send action bar \"&e말을 걸어 보세요\" to player",
+        description: "NPC 가까이 가면 안내합니다."
+      }
+    ],
+    keywords: ["거리", "범위", "within", "radius", "구역", "보호"]
+  },
+  {
+    id: "condition-empty",
+    category: "condition",
+    title: "is empty (비었는지)",
+    feeling: "목록·인벤토리·문자열이 비어 있는지 판단해요. 값이 없을 때 오류를 피하는 안전장치로 자주 씁니다.",
+    syntax: "%objects% (is|are) empty",
+    examples: [
+      {
+        code: "if {참가자::*} is empty:\n  send \"&7아직 참가자가 없습니다\" to player",
+        description: "목록이 비었을 때 안내합니다."
+      },
+      {
+        code: "if {_args::*} is not empty:\n  send \"&e입력: %{_args::*}%\" to player",
+        description: "값이 있을 때만 보여 줍니다."
+      },
+      {
+        code: 'if event-inventory is empty:\n  send "&7상자가 비어 있습니다" to player',
+        description: "상자가 비었는지 확인합니다."
+      }
+    ],
+    keywords: ["비었음", "empty", "목록", "값 없음", "안전장치"]
+  },
 ];

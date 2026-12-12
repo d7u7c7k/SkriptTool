@@ -1,8 +1,22 @@
-import { BookOpen, ChevronDown, Copy, CornerDownLeft, Highlighter, Search, X } from "lucide-react";
+import { BookOpen, ChevronDown, Copy, CornerDownLeft, Highlighter, Plug, Search, ShieldCheck, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+  canFilterByCompatibility,
+  judgeWikiEntry,
+  wikiCompatibilityCounts,
+  wikiTargetLabel,
+  type WikiTarget
+} from "./compatibility";
 import { cleanExampleCode, copyCodeToClipboard } from "./clipboard";
-import { filterWikiEntries, wikiCategoryCounts, wikiSearchHints } from "./search";
-import { WIKI_CATEGORIES, wikiCategoryShort, type WikiCategory, type WikiEntry } from "./types";
+import { filterWikiEntries, wikiAddonNames, wikiCategoryCounts, wikiSearchHints, wikiSourceCounts } from "./search";
+import {
+  WIKI_CATEGORIES,
+  WIKI_SOURCES,
+  wikiCategoryShort,
+  type WikiCategory,
+  type WikiEntry,
+  type WikiSource
+} from "./types";
 import { wikiEntries as allWikiEntries } from "./wikiData";
 
 type Props = {
@@ -16,6 +30,11 @@ type Props = {
   wide?: boolean;
   initialCategory?: WikiCategory | "all";
   initialQuery?: string;
+  /**
+   * 호환성 판정 기준 — 지금 프로젝트의 MC/Skript 버전과 추가한 애드온.
+   * 없으면(런처에서 아무 값도 없을 때) 판정 없이 지원 범위 배지만 보여 줍니다.
+   */
+  target?: WikiTarget | null;
 };
 
 type Section = {
@@ -32,10 +51,14 @@ export function WikiBrowser({
   onStatus,
   wide = false,
   initialCategory = "all",
-  initialQuery = ""
+  initialQuery = "",
+  target = null
 }: Props) {
   const [category, setCategory] = useState<WikiCategory | "all">(initialCategory);
   const [query, setQuery] = useState(initialQuery);
+  const [source, setSource] = useState<WikiSource>("all");
+  const [addonName, setAddonName] = useState("all");
+  const [onlyCompatible, setOnlyCompatible] = useState(false);
   /** 검색어를 미리 받아 결과가 하나면 그 항목을 펼친 채로 시작합니다. */
   const [openId, setOpenId] = useState<string | null>(() => {
     const matches = filterWikiEntries(entries, { category: initialCategory, query: initialQuery });
@@ -44,9 +67,24 @@ export function WikiBrowser({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const counts = useMemo(() => wikiCategoryCounts(entries), [entries]);
+  const sourceCounts = useMemo(() => wikiSourceCounts(entries), [entries]);
+  const addons = useMemo(() => wikiAddonNames(entries), [entries]);
+  const canFilter = canFilterByCompatibility(target);
+  const targetLine = wikiTargetLabel(target);
+  const compatibilityCounts = useMemo(
+    () => (canFilter ? wikiCompatibilityCounts(entries, target) : null),
+    [canFilter, entries, target]
+  );
 
   const sections = useMemo<Section[]>(() => {
-    const filtered = filterWikiEntries(entries, { category, query });
+    const filtered = filterWikiEntries(entries, {
+      category,
+      query,
+      source,
+      addonName,
+      onlyCompatible,
+      target
+    });
     if (category !== "all") {
       const meta = WIKI_CATEGORIES.find((item) => item.id === category)!;
       return [{ ...meta, entries: filtered }];
@@ -55,7 +93,7 @@ export function WikiBrowser({
       ...meta,
       entries: filtered.filter((entry) => entry.category === meta.id)
     })).filter((section) => section.entries.length > 0);
-  }, [category, entries, query]);
+  }, [addonName, category, entries, onlyCompatible, query, source, target]);
 
   const resultCount = sections.reduce((total, section) => total + section.entries.length, 0);
   const hints = useMemo(() => wikiSearchHints(entries), [entries]);
@@ -82,8 +120,22 @@ export function WikiBrowser({
 
   const changeQuery = (value: string) => {
     setQuery(value);
-    const matches = filterWikiEntries(entries, { category, query: value });
+    const matches = filterWikiEntries(entries, { category, query: value, source, addonName });
     setOpenId(matches.length === 1 ? matches[0].id : null);
+  };
+
+  const changeSource = (next: WikiSource) => {
+    setSource(next);
+    if (next !== "addon") {
+      setAddonName("all");
+    }
+  };
+
+  const clearFilters = () => {
+    setQuery("");
+    setSource("all");
+    setAddonName("all");
+    setOnlyCompatible(false);
   };
 
   return (
@@ -94,7 +146,7 @@ export function WikiBrowser({
           <input
             value={query}
             onChange={(event) => changeQuery(event.target.value)}
-            placeholder="검색 — 우클릭, 메시지, 텔레포트, on join"
+            placeholder="검색 — 우클릭, 메시지, 텔레포트, on join, nbt"
             aria-label="문법 위키 검색"
             spellCheck={false}
           />
@@ -104,6 +156,70 @@ export function WikiBrowser({
             </button>
           )}
         </label>
+
+        <div className="wiki-filters">
+          <div className="wiki-source-filter" role="group" aria-label="출처 필터">
+            {WIKI_SOURCES.map((item) => (
+              <button
+                key={item.id}
+                className={`wiki-source-chip ${source === item.id ? "active" : ""}`}
+                onClick={() => changeSource(item.id)}
+                title={item.description}
+                aria-pressed={source === item.id}
+              >
+                {item.label}
+                <span className="wiki-source-count">
+                  {item.id === "all" ? entries.length : item.id === "core" ? sourceCounts.core : sourceCounts.addon}
+                </span>
+              </button>
+            ))}
+          </div>
+          {source === "addon" && (
+            <select
+              className="wiki-addon-select"
+              value={addonName}
+              onChange={(event) => setAddonName(event.target.value)}
+              aria-label="애드온 고르기"
+              title="보고 싶은 애드온만 골라 봅니다"
+            >
+              <option value="all">모든 애드온 ({sourceCounts.addon})</option>
+              {addons.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {item.name} ({item.count})
+                </option>
+              ))}
+            </select>
+          )}
+          <label
+            className={`wiki-compat-toggle ${canFilter ? "" : "disabled"} ${onlyCompatible && canFilter ? "on" : ""}`}
+            title={
+              canFilter
+                ? "지금 프로젝트의 MC·Skript 버전과 애드온에 맞는 문법만 봅니다"
+                : "프로젝트를 열면 지금 버전 기준으로 걸러 볼 수 있습니다"
+            }
+          >
+            <input
+              type="checkbox"
+              checked={onlyCompatible && canFilter}
+              disabled={!canFilter}
+              onChange={(event) => setOnlyCompatible(event.target.checked)}
+            />
+            <ShieldCheck size={12} /> 현재 버전 호환만
+          </label>
+        </div>
+
+        {canFilter && (
+          <div className="wiki-target-line" title="호환성 판정 기준">
+            <span className="wiki-target-label">판정 기준 · {targetLine}</span>
+            {compatibilityCounts && (
+              <span className="wiki-target-counts">
+                <em className="ok">호환 {compatibilityCounts.ok}</em>
+                <em className="warn">주의 {compatibilityCounts.version}</em>
+                <em className="addon">애드온 필요 {compatibilityCounts.addon}</em>
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="wiki-cats" role="tablist" aria-label="문법 갈래">
           <button
@@ -147,12 +263,18 @@ export function WikiBrowser({
           <div className="wiki-empty">
             <Search size={16} />
             <p>
-              ‘{query}’에 맞는 문법이 없습니다.
-              <br />
-              문법 이름(`on join`)이나 한국어 뜻(예: {hints.map((hint) => `‘${hint}’`).join(", ")})으로 찾아보세요.
+              {onlyCompatible && canFilter
+                ? "지금 버전에 호환되는 문법이 없습니다. ‘현재 버전 호환만’을 끄고 다시 보세요."
+                : `‘${query}’에 맞는 문법이 없습니다.`}
+              {!(onlyCompatible && canFilter) && (
+                <>
+                  <br />
+                  문법 이름(`on join`)이나 한국어 뜻(예: {hints.map((hint) => `‘${hint}’`).join(", ")})으로 찾아보세요.
+                </>
+              )}
             </p>
-            <button className="ghost-btn" onClick={() => changeQuery("")}>
-              검색 지우기
+            <button className="ghost-btn" onClick={clearFilters}>
+              필터 지우기
             </button>
           </div>
         ) : (
@@ -168,6 +290,7 @@ export function WikiBrowser({
 
               {section.entries.map((entry) => {
                 const open = openId === entry.id;
+                const verdict = judgeWikiEntry(entry, target);
                 return (
                   <article className={`wiki-entry ${open ? "open" : ""}`} key={entry.id}>
                     <button
@@ -178,8 +301,23 @@ export function WikiBrowser({
                     >
                       <span className="wiki-entry-title">
                         <code>{entry.title}</code>
+                        {entry.addon && (
+                          <span className="wiki-entry-addon" title={`${entry.addon} 확장이 필요합니다`}>
+                            <Plug size={9} /> {entry.addon}
+                          </span>
+                        )}
                       </span>
                       <span className="wiki-entry-feeling">{entry.feeling}</span>
+                      {verdict.versionBadge && (
+                        <span className="wiki-version-badge" title="지원 버전 범위">
+                          {verdict.versionBadge}
+                        </span>
+                      )}
+                      {verdict.label && (
+                        <span className={`wiki-compat-badge ${verdict.tone}`} title={verdict.reasons.join(" ")}>
+                          {verdict.label}
+                        </span>
+                      )}
                       <span className="wiki-entry-meta">{entry.examples.length}개 예문</span>
                       <ChevronDown size={13} className={`wiki-chevron ${open ? "open" : ""}`} />
                     </button>
@@ -187,6 +325,18 @@ export function WikiBrowser({
                     {open && (
                       <div className="wiki-entry-body">
                         <p className="wiki-feeling">{entry.feeling}</p>
+
+                        <div className="wiki-compat-detail">
+                          <span className={`wiki-compat-badge ${verdict.tone}`}>{verdict.label || "버전 판정 없음"}</span>
+                          <span className="wiki-compat-scope">
+                            {verdict.versionBadge ? `지원 범위: ${verdict.versionBadge}` : "지원 범위: 제한 없음"}
+                          </span>
+                          {verdict.reasons.map((reason) => (
+                            <span className="wiki-compat-reason" key={reason}>
+                              {reason}
+                            </span>
+                          ))}
+                        </div>
 
                         <div className="wiki-syntax">
                           <span className="wiki-syntax-label">문법</span>
@@ -214,7 +364,12 @@ export function WikiBrowser({
                         </div>
 
                         {entry.versionNote && <p className="wiki-note">{entry.versionNote}</p>}
-                        {entry.addon && <p className="wiki-note">확장 필요: {entry.addon}</p>}
+                        {entry.addon && (
+                          <p className="wiki-note">
+                            확장 필요: {entry.addon}
+                            {verdict.status === "addon" ? " · 아직 프로젝트에 추가되지 않았습니다" : ""}
+                          </p>
+                        )}
 
                         <div className="wiki-examples">
                           <div className="wiki-examples-title">
