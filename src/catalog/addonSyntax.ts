@@ -65,8 +65,20 @@ export const addonSyntax: Record<string, AddonSyntaxRule[]> = {
     { id: "skquery-unstealable", sample: "unstealable", pattern: /\bunstealable\b/i }
   ],
   "skript-yaml": [
-    { id: "yaml-value", sample: "set yaml value \"path\" of {_file} to ...", pattern: /\byaml (?:value|node|list)\b/i, documentation: "불러온 YAML 파일의 한 경로에 값을 읽고 씁니다. 경로는 `path.to.key`처럼 점으로 깊이를 구분합니다." },
-    { id: "yaml-load", sample: "load yaml \"config.yml\" as \"cfg\"", pattern: /\b(?:load|save) yaml\b/i, documentation: "YAML 파일을 이름으로 불러옵니다. 이후 `file \"이름\"` 으로 값을 다룹니다. 경로는 서버 폴더 기준입니다." }
+    {
+      id: "yaml-value",
+      sample: "set yaml value \"path\" of \"cfg\" to ...",
+      pattern: /\byaml (?:value|node|list)\b/i,
+      documentation:
+        "불러온 YAML 파일의 한 경로에 값을 읽고 씁니다. 경로는 `path.to.key`처럼 점으로 깊이를 구분하고, 뒤의 `\"cfg\"` 는 `load yaml ... as \"cfg\"` 로 정한 이름(id)입니다. 경로가 아니라 이름을 적는다는 점에 주의하세요."
+    },
+    {
+      id: "yaml-load",
+      sample: "load yaml \"config.yml\" as \"cfg\"",
+      pattern: /\b(?:load|save) yaml\b/i,
+      documentation:
+        "YAML 파일을 이름으로 불러옵니다. 이후 `yaml value \"경로\" of \"이름\"` 으로 값을 다룹니다. 경로는 서버 폴더 기준입니다."
+    }
   ],
   "skript-db": [
     { id: "db-query", sample: "execute query \"SELECT ...\"", pattern: /\bexecute (?:a )?(?:query|statement|update)\b/i },

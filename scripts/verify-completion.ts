@@ -569,6 +569,44 @@ section("6. 스니펫 카탈로그 무결성");
     "애드온이 있으면 쓸 수 있다",
     skbeeNbt ? snippetAvailableForEnvironment(skbeeNbt, WITH_ADDONS) : false
   );
+
+  // skript-yaml 의 값 자리는 파일 경로가 아니라 load yaml ... as "id" 로 정한 이름(id)이다.
+  // 공식 문법: [skript-]y[a]ml (value|...) %string% (of|in|from) %string%  — `file` 키워드는 없다.
+  const yamlSnippets = addonSnippets["skript-yaml"] ?? [];
+  const yamlInserts = yamlSnippets.flatMap((snippet) =>
+    snippet.variants.map((variant) => placeholderPlain(variant.insert))
+  );
+  const withFileKeyword = yamlInserts.filter((insert) => /\b(?:of|in|from)\s+file\b/.test(insert));
+  check(
+    "skript-yaml 스니펫은 `file` 키워드 없이 이름(id) 문자열을 쓴다",
+    yamlInserts.length >= 3 && withFileKeyword.length === 0,
+    withFileKeyword.join(" | ")
+  );
+
+  const yamlValueInserts = yamlSnippets
+    .filter((snippet) => snippet.id === "yaml-set" || snippet.id === "yaml-get")
+    .flatMap((snippet) => snippet.variants.map((variant) => placeholderPlain(variant.insert)));
+  check(
+    'skript-yaml 값 읽기·쓰기 스니펫이 위키 표기(yaml value "경로" of "이름")와 같다',
+    yamlValueInserts.length === 2 && yamlValueInserts.every((insert) => insert.includes('yaml value "path" of "cfg"')),
+    yamlValueInserts.join(" | ")
+  );
+
+  const yamlDocs = [
+    ...yamlSnippets.map((snippet) => snippet.documentation),
+    ...(addonSyntax["skript-yaml"] ?? []).map((rule) => rule.documentation ?? ""),
+    ...(findAddonPackage("skript-yaml")?.notes ?? [])
+  ].join("\n");
+  check(
+    'skript-yaml 안내 문구가 `file "이름"` 같은 없는 표기를 가르치지 않는다',
+    !/file\s*"/.test(yamlDocs) && (addonSyntax["skript-yaml"] ?? []).every((rule) => !/\bof file\b/.test(rule.sample)),
+    yamlDocs
+  );
+  check(
+    '카탈로그 대표 예문도 yaml value "경로" of "이름" 표기를 쓴다',
+    (findAddonPackage("skript-yaml")?.sample ?? "").includes('yaml value "path" of "cfg"'),
+    findAddonPackage("skript-yaml")?.sample ?? "없음"
+  );
 }
 
 // ── 7. 사용자 단축키 (기본 프리셋·키 매칭·저장값·삽입) ────────────────────

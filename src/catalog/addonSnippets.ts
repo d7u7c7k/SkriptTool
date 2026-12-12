@@ -299,7 +299,7 @@ export const addonSnippets: Record<string, SnippetDefinition[]> = {
       where: "body",
       summary: "YAML 파일 열기",
       documentation:
-        "YAML 파일을 이름으로 불러옵니다. 이후 `file \"이름\"` 으로 값을 읽고 씁니다.\n\n경로는 서버 폴더 기준입니다. 파일이 없으면 먼저 만들어 두세요.",
+        "YAML 파일을 이름으로 불러옵니다. 이후 `yaml value \"경로\" of \"이름\"` 처럼 `as` 로 정한 이름(id)으로 값을 읽고 씁니다.\n\n경로는 서버 폴더 기준입니다. 파일이 없으면 먼저 만들어 두세요.",
       variants: [
         {
           label: "load yaml",
@@ -314,11 +314,11 @@ export const addonSnippets: Record<string, SnippetDefinition[]> = {
       where: "body",
       summary: "YAML 값 저장",
       documentation:
-        "불러온 YAML 파일의 한 경로에 값을 씁니다. `path.to.key` 처럼 점으로 깊이를 구분합니다.\n\n저장 후에는 파일 저장 문법으로 디스크에 반영해야 서버 재시작 뒤에도 남습니다.",
+        "불러온 YAML 파일의 한 경로에 값을 씁니다. `path.to.key` 처럼 점으로 깊이를 구분하고, 마지막 `\"cfg\"` 자리에는 `load yaml ... as \"cfg\"` 로 정한 이름(id)을 넣습니다.\n\n저장 후에는 `save yaml \"cfg\"` 로 디스크에 반영해야 서버 재시작 뒤에도 남습니다.",
       variants: [
         {
           label: "set yaml value",
-          insert: "set yaml value \"${1:path}\" of file \"${2:cfg}\" to ${3:1}"
+          insert: "set yaml value \"${1:path}\" of \"${2:cfg}\" to ${3:1}"
         }
       ]
     },
@@ -328,11 +328,12 @@ export const addonSnippets: Record<string, SnippetDefinition[]> = {
       group: "effect",
       where: "body",
       summary: "YAML 값 읽기",
-      documentation: "YAML 파일의 값을 읽어 변수에 담습니다. 없는 경로면 값이 비어 있습니다.",
+      documentation:
+        "YAML 파일의 값을 읽어 변수에 담습니다. 없는 경로면 값이 비어 있습니다. 경로와 이름(id)은 `load yaml` 에서 정한 것과 같아야 합니다.",
       variants: [
         {
           label: "get yaml value",
-          insert: "set {_v} to yaml value \"${1:path}\" of file \"${2:cfg}\""
+          insert: "set {_v} to yaml value \"${1:path}\" of \"${2:cfg}\""
         }
       ]
     }

@@ -122,7 +122,7 @@ export const addonPackages: AddonPackage[] = [
     inGameVersions: "1.8 ~ 26.4+",
     supportsLegacyAndLatest: true,
     category: "data",
-    sample: "set yaml value \"path\" of {_file} to 1",
+    sample: "set yaml value \"path\" of \"cfg\" to 1",
     notes: [
       "YAML 파일 경로는 서버 폴더 기준입니다. 먼저 load yaml 로 불러와야 값을 읽고 쓸 수 있습니다.",
       "파일에 반영하려면 저장 문법을 함께 써야 합니다. 저장하지 않으면 서버를 재시작할 때 값이 사라집니다."
