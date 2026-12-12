@@ -1,22 +1,343 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions,
+  type OpenDialogOptions,
+  type SaveDialogOptions
+} from "electron";
+import { autoUpdater } from "electron-updater";
+import type { ProgressInfo, UpdateInfo } from "electron-updater";
 import fs from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import path from "node:path";
-import { getMinecraftHomePath, prepareMinecraftAssets } from "./minecraftAssets.cjs";
+import {
+  detectScriptsLayout,
+  readServerProperties,
+  readServerPropertiesPassword,
+  scanPluginsForLayout,
+  type ScriptsLayout
+} from "./mcServer.cjs";
+import {
+  getMcLibraryStatus,
+  pickMcLibraryPack,
+  removeMcLibraryVersion,
+  syncMcLibrary
+} from "./minecraftLibrary.cjs";
+import { reloadSkript, testRconConnection } from "./rcon.cjs";
+import { sanitizeRconEndpoint } from "./rconProtocol.cjs";
+import {
+  hasRconSecret,
+  loadRconSecret,
+  rconEncryptionAvailable,
+  rconStorageLabel,
+  saveRconSecret
+} from "./rconSettings.cjs";
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const SKIP_DIRECTORIES = new Set(["node_modules", "dist", "dist-electron", "release", ".git", ".vscode", ".idea"]);
+const MAX_DEPTH = 6;
+const CONFIG_FILE = ".skripttool.json";
+const MAIN_FILE = "main.sk";
+
+/** 다이얼로그의 부모 창으로 쓸 주 창. 창을 닫으면 비웁니다. */
+let mainWindow: BrowserWindow | null = null;
+
+/* ---------------- 자동 업데이트 (electron-updater) ---------------- */
+
+type UpdateStateDto = {
+  state: "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error" | "disabled";
+  version?: string;
+  percent?: number;
+  message?: string;
+  releaseDate?: string;
+};
+
+let lastUpdateStatus: UpdateStateDto = { state: "idle" };
+let updaterReady = false;
+
+function sendUpdateStatus(next: UpdateStateDto) {
+  lastUpdateStatus = next;
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send("update:status", next);
+  }
+}
+
+/** 이벤트를 한 번만 연결합니다. 개발 모드(패키징 전)에서는 부르지 않습니다. */
+function configureUpdater() {
+  if (updaterReady) {
+    return;
+  }
+  updaterReady = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("checking-for-update", () => {
+    sendUpdateStatus({ state: "checking", message: "새 버전을 확인하는 중…" });
+  });
+  autoUpdater.on("update-available", (info: UpdateInfo) => {
+    sendUpdateStatus({ state: "available", version: info.version, releaseDate: info.releaseDate });
+  });
+  autoUpdater.on("update-not-available", () => {
+    sendUpdateStatus({ state: "not-available", version: app.getVersion(), message: "최신 버전을 쓰고 있습니다." });
+  });
+  autoUpdater.on("download-progress", (progress: ProgressInfo) => {
+    sendUpdateStatus({
+      state: "downloading",
+      percent: progress.percent,
+      message: `${Math.round(progress.percent)}% (${Math.round(progress.transferred / 1024 / 1024)}MB / ${Math.round(
+        progress.total / 1024 / 1024
+      )}MB)`
+    });
+  });
+  autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
+    sendUpdateStatus({ state: "downloaded", version: info.version, message: "재시작하면 설치됩니다." });
+  });
+  autoUpdater.on("error", (error: Error) => {
+    sendUpdateStatus({ state: "error", message: error?.message ?? "업데이트 중 오류가 발생했습니다." });
+  });
+}
+
+ipcMain.handle("update:getVersion", () => ({ version: app.getVersion(), packaged: app.isPackaged }));
+
+ipcMain.handle("update:check", async (): Promise<UpdateStateDto> => {
+  if (!app.isPackaged) {
+    return { state: "disabled", message: "개발 모드에서는 자동 업데이트가 비활성화됩니다." };
+  }
+  configureUpdater();
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (error) {
+    return {
+      state: "error",
+      message: error instanceof Error ? error.message : "업데이트 확인에 실패했습니다."
+    };
+  }
+  return lastUpdateStatus;
+});
+
+ipcMain.handle("update:download", async (): Promise<UpdateStateDto> => {
+  if (!app.isPackaged) {
+    return { state: "disabled", message: "개발 모드에서는 자동 업데이트가 비활성화됩니다." };
+  }
+  configureUpdater();
+  try {
+    await autoUpdater.downloadUpdate();
+  } catch (error) {
+    return {
+      state: "error",
+      message: error instanceof Error ? error.message : "업데이트 다운로드에 실패했습니다."
+    };
+  }
+  return lastUpdateStatus;
+});
+
+ipcMain.handle("update:install", () => {
+  if (!app.isPackaged) {
+    sendUpdateStatus({ state: "disabled", message: "개발 모드에서는 자동 업데이트가 비활성화됩니다." });
+    return;
+  }
+  configureUpdater();
+  // 다운로드가 끝난 상태에서만 호출됩니다. 창을 닫고 설치 프로그램을 실행합니다.
+  setImmediate(() => autoUpdater.quitAndInstall(false, true));
+});
+
+type FileNodeDto = { kind: "file"; name: string; path: string; relativePath: string };
+type FolderNodeDto = {
+  kind: "folder";
+  name: string;
+  path: string;
+  relativePath: string;
+  children: TreeNodeDto[];
+};
+type TreeNodeDto = FileNodeDto | FolderNodeDto;
+
+/** 사용자가 이 세션에서 직접 연 폴더와 파일만 렌더러가 읽고 쓸 수 있습니다. */
+const allowedRoots = new Set<string>();
+const allowedFiles = new Set<string>();
+
+function isInside(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+function resolveAllowed(target: string): string {
+  const resolved = path.resolve(target);
+  for (const root of allowedRoots) {
+    if (isInside(root, resolved)) {
+      return resolved;
+    }
+  }
+  if (allowedFiles.has(resolved)) {
+    return resolved;
+  }
+  throw new Error("허용되지 않은 경로입니다. 먼저 폴더를 열어 주세요.");
+}
+
+function requireRoot(rootPath: string): string {
+  const resolved = path.resolve(rootPath);
+  if (!allowedRoots.has(resolved)) {
+    throw new Error("먼저 폴더를 열어 주세요.");
+  }
+  return resolved;
+}
+
+async function buildTree(directory: string, base = "", depth = 0): Promise<TreeNodeDto[]> {
+  if (depth > MAX_DEPTH) {
+    return [];
+  }
+
+  let entries: Dirent[] = [];
+  try {
+    entries = await fs.readdir(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const folders: FolderNodeDto[] = [];
+  const files: FileNodeDto[] = [];
+
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) {
+      continue;
+    }
+    const fullPath = path.join(directory, entry.name);
+    const relativePath = base ? `${base}/${entry.name}` : entry.name;
+
+    if (entry.isDirectory()) {
+      if (SKIP_DIRECTORIES.has(entry.name)) {
+        continue;
+      }
+      const children = await buildTree(fullPath, relativePath, depth + 1);
+      if (children.length > 0) {
+        folders.push({ kind: "folder", name: entry.name, path: fullPath, relativePath, children });
+      }
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".sk")) {
+      files.push({ kind: "file", name: entry.name, path: fullPath, relativePath });
+    }
+  }
+
+  folders.sort((left, right) => left.name.localeCompare(right.name, "ko"));
+  files.sort((left, right) => left.name.localeCompare(right.name, "ko"));
+  return [...folders, ...files];
+}
+
+/**
+ * 워크스페이스 스냅샷. root.path 는 .sk 파일을 읽고 쓰는 실제 폴더(scriptsRoot)이고,
+ * layout 에 사용자가 고른 폴더(plugins·서버 폴더)와 안내를 함께 담습니다.
+ * 일반 폴더는 layout.kind === "scripts" 로 예전과 똑같이 동작합니다.
+ */
+async function snapshot(scriptsRoot: string, layout: ScriptsLayout) {
+  const tree = await buildTree(scriptsRoot);
+  return {
+    root: { name: path.basename(layout.openedPath), path: scriptsRoot },
+    tree,
+    layout: toLayoutDto(layout)
+  };
+}
+
+function toLayoutDto(layout: ScriptsLayout) {
+  return {
+    kind: layout.kind,
+    openedPath: layout.openedPath,
+    scriptsRoot: layout.scriptsRoot,
+    pluginsRoot: layout.pluginsRoot,
+    serverDir: layout.serverDir,
+    note: layout.note
+  };
+}
+
+/**
+ * 렌더러가 보낸 경로(rootPath = scriptsRoot)에 맞는 레이아웃을 다시 계산합니다.
+ * 새로고침 때는 처음 고른 폴더(openedPath)를 넘겨 이름·안내가 바뀌지 않게 합니다.
+ */
+async function layoutFor(rootPath: string, openedPath?: string | null): Promise<ScriptsLayout> {
+  const root = path.resolve(rootPath);
+  if (typeof openedPath === "string" && openedPath.trim()) {
+    const detected = await detectScriptsLayout(openedPath);
+    if (path.resolve(detected.scriptsRoot) === root) {
+      return detected;
+    }
+  }
+  const own = await detectScriptsLayout(root);
+  if (path.resolve(own.scriptsRoot) === root) {
+    return own;
+  }
+  return {
+    kind: "scripts",
+    openedPath: root,
+    scriptsRoot: root,
+    pluginsRoot: null,
+    serverDir: null,
+    serverPropertiesPath: null,
+    note: "스크립트 폴더 · 이 폴더의 .sk 파일을 엽니다."
+  };
+}
+
+/** 고른 폴더를 워크스페이스로 엽니다. (읽기·쓰기 허용 범위는 scriptsRoot 하나입니다) */
+async function openWorkspaceAt(selectedPath: string) {
+  const layout = await detectScriptsLayout(selectedPath);
+  allowedRoots.add(path.resolve(layout.scriptsRoot));
+  try {
+    const snap = await snapshot(layout.scriptsRoot, layout);
+    return { ...snap, config: await readConfigText(layout.scriptsRoot) };
+  } catch (error) {
+    allowedRoots.delete(path.resolve(layout.scriptsRoot));
+    throw error;
+  }
+}
+
+async function readConfigText(rootPath: string): Promise<string | null> {
+  try {
+    return await fs.readFile(path.join(rootPath, CONFIG_FILE), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** 프로젝트 폴더 이름으로 쓸 수 없는 문자를 제거합니다. 경로 탈출도 함께 막습니다. */
+function sanitizeFolderName(input: string): string {
+  const cleaned = input
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+/, "")
+    // Windows는 폴더 이름 끝의 마침표와 공백을 허용하지 않습니다.
+    .replace(/[. ]+$/, "")
+    .trim();
+  if (!cleaned) {
+    throw new Error("프로젝트 이름에 쓸 수 있는 글자가 없습니다. 다른 이름을 입력해 주세요.");
+  }
+  return cleaned.slice(0, 80);
+}
 
 function createWindow() {
   const window = new BrowserWindow({
     width: 1500,
     height: 940,
-    minWidth: 1100,
-    minHeight: 700,
-    title: "Skript Tool",
-    backgroundColor: "#1f2329",
+    minWidth: 1024,
+    minHeight: 680,
+    title: "SkriptTool v2",
+    backgroundColor: "#0d1015",
+    show: false,
+    // 앱 메뉴(파일·편집·보기·도움말)가 항상 보이도록 자동 숨김을 끕니다.
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+
+  mainWindow = window;
+  window.once("ready-to-show", () => window.show());
+  window.on("closed", () => {
+    if (mainWindow === window) {
+      mainWindow = null;
     }
   });
 
@@ -25,75 +346,583 @@ function createWindow() {
   } else {
     void window.loadFile(path.join(__dirname, "../dist/index.html"));
   }
+
+  return window;
 }
 
-ipcMain.handle("dialog:openSkript", async () => {
-  const result = await dialog.showOpenDialog({
-    title: "Skript 파일 열기",
-    properties: ["openFile"],
-    filters: [{ name: "Skript", extensions: ["sk"] }]
-  });
+/* ---------------- 앱 메뉴 (파일 · 편집 · 보기 · 도움말) ---------------- */
 
+/** 렌더러(App.tsx)가 처리하는 메뉴 액션 id */
+type MenuAction =
+  | "new-project"
+  | "open-project"
+  | "new-file"
+  | "save"
+  | "save-as"
+  | "toggle-sidebar"
+  | "toggle-inspector"
+  | "open-tutorial"
+  | "open-settings"
+  | "check-updates";
+
+function sendMenuAction(action: MenuAction) {
+  const target = BrowserWindow.getFocusedWindow() ?? mainWindow;
+  if (target && !target.isDestroyed()) {
+    target.webContents.send("menu:action", action);
+  }
+}
+
+/**
+ * 메뉴 항목 하나. 억셀러레이터를 메뉴가 직접 등록하면 렌더러의 키 처리와
+ * 두 번 실행될 수 있으므로, 렌더러가 이미 처리하는 키는 `register`를 끕니다.
+ * (메뉴에는 단축키가 그대로 보입니다)
+ */
+function menuItem(
+  label: string,
+  action: MenuAction,
+  accelerator?: string,
+  register = true
+): MenuItemConstructorOptions {
+  const item: MenuItemConstructorOptions = { label, click: () => sendMenuAction(action) };
+  if (accelerator) {
+    item.accelerator = accelerator;
+    item.registerAccelerator = register;
+  }
+  return item;
+}
+
+function buildAppMenu(): Menu {
+  // Electron은 템플릿 객체를 정규화하며 손볼 수 있어, 구분선도 매번 새로 만듭니다.
+  const separator = (): MenuItemConstructorOptions => ({ type: "separator" });
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: "파일",
+      submenu: [
+        menuItem("새 프로젝트 만들기", "new-project", "CmdOrCtrl+Shift+N"),
+        menuItem("프로젝트 열기…", "open-project", "CmdOrCtrl+O", false),
+        separator(),
+        menuItem("새 파일", "new-file", "CmdOrCtrl+N", false),
+        menuItem("저장", "save", "CmdOrCtrl+S", false),
+        menuItem("다른 이름으로 저장…", "save-as", "CmdOrCtrl+Alt+S", false),
+        separator(),
+        { role: "quit", label: "종료" }
+      ]
+    },
+    {
+      label: "편집",
+      submenu: [
+        { role: "undo", label: "실행 취소" },
+        { role: "redo", label: "다시 실행" },
+        separator(),
+        { role: "cut", label: "잘라내기" },
+        { role: "copy", label: "복사" },
+        { role: "paste", label: "붙여넣기" },
+        { role: "selectAll", label: "모두 선택" }
+      ]
+    },
+    {
+      label: "보기",
+      submenu: [
+        menuItem("사이드바 토글", "toggle-sidebar", "CmdOrCtrl+B", false),
+        menuItem("코드 흐름 토글", "toggle-inspector", "CmdOrCtrl+Shift+I", false),
+        separator(),
+        menuItem("캠페인 튜토리얼", "open-tutorial", "CmdOrCtrl+Shift+T"),
+        menuItem("설정…", "open-settings", "CmdOrCtrl+,"),
+        separator(),
+        { role: "toggleDevTools", label: "개발자 도구" }
+      ]
+    },
+    {
+      label: "도움말",
+      submenu: [menuItem("업데이트 확인…", "check-updates")]
+    }
+  ];
+
+  if (process.platform === "darwin") {
+    template.unshift({
+      label: app.name,
+      submenu: [{ role: "about" }, separator(), { role: "hide" }, { role: "quit" }]
+    });
+  }
+
+  return Menu.buildFromTemplate(template);
+}
+
+/* ---------------- 다이얼로그 공통 (부모 창 · 오류 문구) ---------------- */
+
+function errorMessage(error: unknown, fallback = "알 수 없는 오류가 발생했습니다."): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return typeof error === "string" && error.trim() ? error : fallback;
+}
+
+/**
+ * Windows에서 부모 창 없이 다이얼로그를 띄우면 창 뒤에 가려지거나
+ * 포커스를 잃어 '아무 일도 안 일어난 것'처럼 보입니다. 항상 부모 창을 넘깁니다.
+ */
+function dialogParent(): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed()) {
+    return focused;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return mainWindow;
+  }
+  return undefined;
+}
+
+async function askOpenDirectory(options: OpenDialogOptions): Promise<string | null> {
+  const parent = dialogParent();
+  let result;
+  try {
+    result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  } catch (error) {
+    throw new Error(`폴더 선택 창을 열지 못했습니다: ${errorMessage(error)}`);
+  }
   if (result.canceled || result.filePaths.length === 0) {
     return null;
   }
+  return path.resolve(result.filePaths[0]);
+}
 
-  const filePath = result.filePaths[0];
-  const content = await fs.readFile(filePath, "utf8");
-  return {
-    path: filePath,
-    name: path.basename(filePath),
-    content
-  };
+async function askSaveFile(options: SaveDialogOptions): Promise<string | null> {
+  const parent = dialogParent();
+  let result;
+  try {
+    result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+  } catch (error) {
+    throw new Error(`저장 창을 열지 못했습니다: ${errorMessage(error)}`);
+  }
+  if (result.canceled || !result.filePath) {
+    return null;
+  }
+  return path.resolve(result.filePath);
+}
+
+ipcMain.handle("project:pickParent", async () => {
+  return askOpenDirectory({
+    title: "새 프로젝트를 만들 상위 폴더 선택",
+    buttonLabel: "이 폴더 선택",
+    properties: ["openDirectory", "createDirectory"]
+  });
 });
 
-ipcMain.handle("file:saveSkript", async (_event, payload: { path?: string; content: string }) => {
-  let targetPath = payload.path;
-
-  if (!targetPath) {
-    const result = await dialog.showSaveDialog({
-      title: "Skript 파일 저장",
-      defaultPath: "script.sk",
-      filters: [{ name: "Skript", extensions: ["sk"] }]
-    });
-
-    if (result.canceled || !result.filePath) {
-      return null;
+ipcMain.handle(
+  "project:create",
+  async (_event, parentPath: string, folderName: string, configText: string, mainContent: string) => {
+    if (typeof parentPath !== "string" || !parentPath.trim()) {
+      throw new Error("저장 위치가 선택되지 않았습니다. 폴더를 다시 선택해 주세요.");
     }
 
-    targetPath = result.filePath;
+    const parent = path.resolve(parentPath);
+    const parentStats = await fs.stat(parent).catch(() => null);
+    if (!parentStats || !parentStats.isDirectory()) {
+      throw new Error("상위 폴더를 찾을 수 없습니다. 저장 위치를 다시 선택해 주세요.");
+    }
+
+    const layout = await detectScriptsLayout(parent);
+
+    // plugins 폴더(또는 서버 폴더)를 골랐으면 하위에 새 폴더를 만들지 않고
+    // plugins/Skript/scripts 를 그대로 프로젝트 폴더로 씁니다. 이미 있는 .sk 는 건드리지 않습니다.
+    if (layout.kind !== "scripts") {
+      const scriptsRoot = path.resolve(layout.scriptsRoot);
+      const mainPath = path.join(scriptsRoot, MAIN_FILE);
+      try {
+        await fs.mkdir(scriptsRoot, { recursive: true });
+        await fs.writeFile(path.join(scriptsRoot, CONFIG_FILE), String(configText ?? ""), "utf8");
+        const existingMain = await fs.stat(mainPath).catch(() => null);
+        if (!existingMain) {
+          await fs.writeFile(mainPath, String(mainContent ?? ""), "utf8");
+        }
+      } catch (error) {
+        throw new Error(
+          `서버 plugins 폴더에 설정을 쓰지 못했습니다: ${errorMessage(error)} — 쓰기 권한이 있는지 확인해 주세요.`
+        );
+      }
+      allowedRoots.add(scriptsRoot);
+      const snap = await snapshot(scriptsRoot, layout);
+      return { ...snap, config: String(configText ?? ""), keptExisting: true };
+    }
+
+    const folder = sanitizeFolderName(String(folderName ?? ""));
+    const root = path.join(parent, folder);
+    if (!isInside(parent, root) || root === parent) {
+      throw new Error("프로젝트 폴더 경로가 올바르지 않습니다.");
+    }
+
+    const existing = await fs.stat(root).catch(() => null);
+    if (existing) {
+      if (!existing.isDirectory()) {
+        throw new Error(`같은 이름의 파일이 이미 있습니다: ${folder}`);
+      }
+      const entries = await fs.readdir(root).catch(() => []);
+      if (entries.length > 0) {
+        throw new Error(`"${folder}" 폴더가 이미 있고 비어 있지 않습니다. 다른 이름을 써 주세요.`);
+      }
+    }
+
+    try {
+      if (!existing) {
+        await fs.mkdir(root, { recursive: true });
+      }
+      await fs.writeFile(path.join(root, CONFIG_FILE), String(configText ?? ""), "utf8");
+      await fs.writeFile(path.join(root, MAIN_FILE), String(mainContent ?? ""), "utf8");
+    } catch (error) {
+      throw new Error(
+        `프로젝트 폴더에 파일을 쓰지 못했습니다: ${errorMessage(error)} — 쓰기 권한이 있는 다른 위치를 선택해 주세요.`
+      );
+    }
+
+    allowedRoots.add(root);
+    const snap = await snapshot(root, layout);
+    return { ...snap, config: String(configText ?? "") };
+  }
+);
+
+ipcMain.handle("project:open", async () => {
+  const rootPath = await askOpenDirectory({
+    title: "스크립트 폴더 또는 서버 plugins 폴더 열기",
+    buttonLabel: "프로젝트 열기",
+    properties: ["openDirectory"]
+  });
+
+  if (!rootPath) {
+    return null;
   }
 
-  await fs.writeFile(targetPath, payload.content, "utf8");
+  try {
+    return await openWorkspaceAt(rootPath);
+  } catch (error) {
+    throw new Error(`프로젝트 폴더를 읽지 못했습니다: ${errorMessage(error)}`);
+  }
+});
+
+ipcMain.handle("project:openAt", async (_event, targetPath: string) => {
+  // 최근 프로젝트 목록에서 바로 여는 경로입니다. 렌더러는 로컬 앱 코드뿐이고,
+  // 실제로 존재하는 폴더만 열리도록 여기서 한 번 더 확인합니다.
+  if (typeof targetPath !== "string" || !targetPath.trim()) {
+    throw new Error("프로젝트 경로가 비어 있습니다.");
+  }
+  const rootPath = path.resolve(targetPath);
+  const stats = await fs.stat(rootPath).catch(() => null);
+  if (!stats || !stats.isDirectory()) {
+    throw new Error("프로젝트 폴더를 찾을 수 없습니다. 이동되었거나 삭제되었을 수 있습니다.");
+  }
+  try {
+    return await openWorkspaceAt(rootPath);
+  } catch (error) {
+    throw new Error(`프로젝트 폴더를 읽지 못했습니다: ${errorMessage(error)}`);
+  }
+});
+
+ipcMain.handle("project:readConfig", async (_event, rootPath: string) => {
+  const root = requireRoot(rootPath);
+  return readConfigText(root);
+});
+
+ipcMain.handle("project:writeConfig", async (_event, rootPath: string, configText: string) => {
+  const root = requireRoot(rootPath);
+  await fs.mkdir(root, { recursive: true });
+  await fs.writeFile(path.join(root, CONFIG_FILE), configText, "utf8");
+});
+
+/* ---------------- plugins 폴더 · RCON ---------------- */
+
+/** workspace.root.path(scriptsRoot) 로 레이아웃을 다시 계산합니다. */
+async function layoutOfRoot(rootPath: string): Promise<ScriptsLayout> {
+  const root = requireRoot(rootPath);
+  const layout = await detectScriptsLayout(root);
+  if (path.resolve(layout.scriptsRoot) === root) {
+    return layout;
+  }
   return {
-    path: targetPath,
-    name: path.basename(targetPath)
+    kind: "scripts",
+    openedPath: root,
+    scriptsRoot: root,
+    pluginsRoot: null,
+    serverDir: null,
+    serverPropertiesPath: null,
+    note: "스크립트 폴더 · 이 폴더의 .sk 파일을 엽니다."
+  };
+}
+
+/** plugins 폴더의 .jar 들을 읽어 애드온 목록을 돌려줍니다. */
+ipcMain.handle("plugins:scanAddons", async (_event, rootPath: string) => {
+  const layout = await layoutOfRoot(rootPath);
+  if (!layout.pluginsRoot) {
+    return {
+      ok: false,
+      pluginsRoot: null,
+      items: [],
+      message: "이 워크스페이스는 plugins 폴더가 아니라서 jar 를 읽을 수 없습니다. 서버의 plugins 폴더를 열어 주세요."
+    };
+  }
+  const scanned = await scanPluginsForLayout(layout);
+  return {
+    ok: true,
+    pluginsRoot: scanned.pluginsRoot,
+    items: scanned.items,
+    message:
+      scanned.items.length === 0
+        ? "plugins 폴더에 .jar 파일이 없습니다."
+        : `plugins 폴더에서 플러그인 ${scanned.items.length}개를 찾았습니다.`
   };
 });
 
-ipcMain.handle("minecraft:getHome", () => getMinecraftHomePath());
-
-ipcMain.handle("minecraft:prepareAssets", async (_event, version: string) => {
-  try {
-    const payload = await prepareMinecraftAssets(version);
-    console.log(`[minecraft] ${payload.version}: ${payload.itemCount} items from ${payload.minecraftPath}`);
-    return payload;
-  } catch (error) {
-    console.error("[minecraft] prepareAssets failed:", error);
-    throw error;
+/** 서버 폴더의 server.properties 에서 RCON 설정 상태를 읽습니다. */
+ipcMain.handle("server:rconInfo", async (_event, rootPath: string) => {
+  const layout = await layoutOfRoot(rootPath);
+  const read = await readServerProperties(layout.serverDir);
+  if (!read) {
+    return {
+      found: false,
+      serverDir: layout.serverDir,
+      message: layout.serverDir
+        ? "서버 폴더에서 server.properties 를 찾지 못했습니다."
+        : "server.properties 를 찾지 못했습니다. plugins 폴더나 서버 폴더를 열면 자동으로 확인합니다."
+    };
   }
+  return {
+    found: true,
+    serverDir: layout.serverDir,
+    path: read.path,
+    enableRcon: read.info.enableRcon,
+    port: read.info.port,
+    hasPassword: read.info.hasPassword,
+    message: read.info.enableRcon
+      ? "server.properties 에 RCON 이 켜져 있습니다."
+      : "server.properties 에 RCON 이 꺼져 있습니다. enable-rcon=true 로 바꾸고 서버를 재시작해야 합니다."
+  };
 });
 
-app.whenReady().then(createWindow);
+/** 저장된 RCON 비밀번호가 있는지만 알려 줍니다. 값은 렌더러로 보내지 않습니다. */
+ipcMain.handle("rcon:status", async (_event, host: string, port: number) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, message: endpoint.message };
+  }
+  return {
+    ok: true,
+    host: endpoint.host,
+    port: endpoint.port,
+    hasPassword: await hasRconSecret(endpoint.host, endpoint.port),
+    encryptionAvailable: rconEncryptionAvailable(),
+    storage: rconStorageLabel()
+  };
+});
+
+/**
+ * 비밀번호 저장(또는 삭제). userData 에만 쓰고 프로젝트 폴더에는 남기지 않습니다.
+ *  - password 문자열 : 새로 저장
+ *  - null            : 저장된 비밀번호 삭제
+ *  - 생략(undefined) : 기존 값 유지 (주소만 바꿀 때 비밀번호가 지워지지 않게)
+ */
+ipcMain.handle("rcon:saveSettings", async (_event, host: string, port: number, password?: string | null) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, message: endpoint.message };
+  }
+  const hasPassword =
+    password === undefined
+      ? await hasRconSecret(endpoint.host, endpoint.port)
+      : await saveRconSecret(endpoint.host, endpoint.port, password);
+  return {
+    ok: true,
+    host: endpoint.host,
+    port: endpoint.port,
+    hasPassword,
+    encryptionAvailable: rconEncryptionAvailable(),
+    storage: rconStorageLabel(),
+    message:
+      password === undefined
+        ? "RCON 주소를 저장했습니다."
+        : hasPassword
+          ? "비밀번호를 저장했습니다."
+          : "저장된 비밀번호를 지웠습니다."
+  };
+});
+
+/** server.properties 의 rcon.password 를 읽어 저장합니다. (사용자가 누를 때만) */
+ipcMain.handle("rcon:importFromServer", async (_event, rootPath: string, host: string, port: number) => {
+  const layout = await layoutOfRoot(rootPath);
+  const password = await readServerPropertiesPassword(layout.serverDir);
+  if (!password) {
+    return {
+      ok: false,
+      message: "server.properties 에서 rcon.password 를 찾지 못했습니다. 서버 설정을 확인해 주세요."
+    };
+  }
+  const read = await readServerProperties(layout.serverDir);
+  const endpoint = sanitizeRconEndpoint(host, read?.info.port ?? port);
+  if (!endpoint.ok) {
+    return { ok: false, message: endpoint.message };
+  }
+  const hasPassword = await saveRconSecret(endpoint.host, endpoint.port, password);
+  return {
+    ok: true,
+    host: endpoint.host,
+    port: endpoint.port,
+    hasPassword,
+    encryptionAvailable: rconEncryptionAvailable(),
+    storage: rconStorageLabel(),
+    message: `server.properties 의 비밀번호를 ${endpoint.host}:${endpoint.port} 로 저장했습니다.`
+  };
+});
+
+/** 연결 테스트. 저장된 비밀번호로 인증하고 list 응답까지 확인합니다. */
+ipcMain.handle("rcon:test", async (_event, host: string, port: number) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, command: "list", response: "", message: endpoint.message };
+  }
+  const password = await loadRconSecret(endpoint.host, endpoint.port);
+  if (password === null) {
+    return {
+      ok: false,
+      command: "list",
+      response: "",
+      message: "저장된 RCON 비밀번호가 없습니다. 설정에서 비밀번호를 먼저 저장해 주세요."
+    };
+  }
+  return testRconConnection({ host: endpoint.host, port: endpoint.port, password });
+});
+
+/**
+ * 에디터의 리로드 버튼. 스크립트 이름(없으면 전체)으로 `sk reload` 를 보냅니다.
+ * 인증 정보는 main 이 userData 에서 직접 읽습니다.
+ */
+ipcMain.handle("rcon:reload", async (_event, host: string, port: number, scriptPath: string | null) => {
+  const endpoint = sanitizeRconEndpoint(host, port);
+  if (!endpoint.ok) {
+    return { ok: false, command: "", response: "", message: endpoint.message };
+  }
+  const password = await loadRconSecret(endpoint.host, endpoint.port);
+  if (password === null) {
+    return {
+      ok: false,
+      command: "",
+      response: "",
+      message:
+        "저장된 RCON 비밀번호가 없습니다. 리로드 설정에서 비밀번호를 저장한 뒤 다시 눌러 주세요."
+    };
+  }
+  return reloadSkript({ host: endpoint.host, port: endpoint.port, password, scriptPath });
+});
+
+ipcMain.handle("workspace:openFolder", async () => {
+  const rootPath = await askOpenDirectory({
+    title: "스크립트 폴더 또는 서버 plugins 폴더 열기",
+    properties: ["openDirectory", "createDirectory"]
+  });
+
+  if (!rootPath) {
+    return null;
+  }
+
+  const layout = await detectScriptsLayout(rootPath);
+  allowedRoots.add(path.resolve(layout.scriptsRoot));
+  return snapshot(layout.scriptsRoot, layout);
+});
+
+ipcMain.handle("workspace:refresh", async (_event, rootPath: string, openedPath?: string | null) => {
+  const root = requireRoot(rootPath);
+  return snapshot(root, await layoutFor(root, openedPath));
+});
+
+ipcMain.handle("workspace:readFile", async (_event, filePath: string) => {
+  const resolved = resolveAllowed(filePath);
+  return fs.readFile(resolved, "utf8");
+});
+
+ipcMain.handle("workspace:writeFile", async (_event, filePath: string, content: string) => {
+  const resolved = resolveAllowed(filePath);
+  await fs.writeFile(resolved, content, "utf8");
+});
+
+ipcMain.handle("workspace:createFile", async (_event, rootPath: string, relativePath: string, content: string) => {
+  const root = requireRoot(rootPath);
+  const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+
+  if (!normalized || normalized.split("/").some((segment) => segment === ".." || segment === ".")) {
+    throw new Error("사용할 수 없는 파일 경로입니다.");
+  }
+  if (!/\.sk$/i.test(normalized)) {
+    throw new Error(".sk 파일만 만들 수 있습니다.");
+  }
+
+  const target = path.resolve(root, normalized);
+  if (!isInside(root, target) || target === root) {
+    throw new Error("워크스페이스 밖에는 파일을 만들 수 없습니다.");
+  }
+
+  // plugins 폴더만 있고 Skript/scripts 가 아직 없어도 첫 파일을 만들 수 있게 합니다.
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  try {
+    await fs.writeFile(target, content, { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error("이미 같은 이름의 파일이 있습니다.");
+    }
+    throw error;
+  }
+
+  allowedFiles.add(target);
+  return { path: target, name: path.basename(target), relativePath: normalized };
+});
+
+/* ---------------- 인게임 마크 공용 리소스 라이브러리 ---------------- */
+
+ipcMain.handle("mcLibrary:getStatus", async () => getMcLibraryStatus());
+
+ipcMain.handle("mcLibrary:sync", async (_event, targetMcVersion: string | null) => syncMcLibrary(targetMcVersion));
+
+ipcMain.handle("mcLibrary:pickPack", async () => pickMcLibraryPack());
+
+ipcMain.handle("mcLibrary:removeVersion", async (_event, versionKey: string) => removeMcLibraryVersion(versionKey));
+
+ipcMain.handle("workspace:saveAs", async (_event, suggestedName: string, content: string) => {
+  const suggested = String(suggestedName ?? "script");
+  const target = await askSaveFile({
+    title: "Skript 파일로 저장",
+    defaultPath: suggested.toLowerCase().endsWith(".sk") ? suggested : `${suggested}.sk`,
+    filters: [{ name: "Skript", extensions: ["sk"] }]
+  });
+
+  if (!target) {
+    return null;
+  }
+
+  try {
+    await fs.writeFile(target, String(content ?? ""), "utf8");
+  } catch (error) {
+    throw new Error(`파일을 저장하지 못했습니다: ${errorMessage(error)}`);
+  }
+  allowedFiles.add(target);
+  return { path: target, name: path.basename(target) };
+});
+
+void app.whenReady().then(() => {
+  Menu.setApplicationMenu(buildAppMenu());
+  createWindow();
+
+  // 설치형 앱에서는 시작 후 한 번 자동으로 새 버전을 확인합니다. (개발 모드에서는 건너뜁니다)
+  if (app.isPackaged) {
+    setTimeout(() => {
+      configureUpdater();
+      void autoUpdater.checkForUpdates().catch(() => undefined);
+    }, 8000);
+  }
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
-  }
-});
-
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
   }
 });

@@ -1,0 +1,176 @@
+import { BookOpen, ChevronRight, Keyboard, LifeBuoy, Palette, ShieldCheck, Sparkles, X } from "lucide-react";
+import { formatCombo, type ShortcutBinding } from "../settings/shortcuts";
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  appVersion: string;
+  /** 사용자가 지금 쓰는 단축키 (설정에서 바꾼 값 그대로) */
+  bindings: ShortcutBinding[];
+  /** 프로젝트가 열려 있으면 지금 버전을 안내에 보여 줍니다. */
+  versions?: { minecraftVersion: string; skriptVersion: string } | null;
+  onOpenTutorial: () => void;
+  onOpenSettings: () => void;
+};
+
+const DIAGNOSTIC_GUIDE = [
+  {
+    tone: "error",
+    title: "빨간줄 · 문법 오류",
+    body: "이대로 서버에 올리면 스크립트가 로드되지 않습니다. 콜론·따옴표·들여쓰기부터 확인하세요."
+  },
+  {
+    tone: "warning",
+    title: "노란줄 · 버전 안내",
+    body: "지금은 실행되지만, 선택한 MC/Skript 버전과 맞지 않는 표기입니다. 진단을 열면 대체 표기를 알려 줍니다."
+  },
+  {
+    tone: "tip",
+    title: "파란 힌트 · 배우기",
+    body: "틀린 것은 아니지만 더 안전하거나 빠른 방법이 있습니다. 읽어 두면 실력이 늘어납니다."
+  }
+];
+
+const TROUBLESHOOTING = [
+  {
+    question: "파일이 사이드바에 안 보여요",
+    answer: "사이드바의 새로고침을 누르거나, 폴더 열기로 scripts 폴더를 다시 고르세요. 서버 plugins 폴더를 골랐다면 scripts 폴더를 자동으로 찾습니다."
+  },
+  {
+    question: "저장이 안 돼요",
+    answer: "저장 위치 없이 만든 '메모리 프로젝트'는 창을 닫으면 사라집니다. 새 프로젝트에서 폴더를 고르면 파일로 저장됩니다."
+  },
+  {
+    question: "리로드가 실패해요",
+    answer: "RCON 설정에서 호스트·포트·비밀번호를 확인하고 '연결 테스트'를 눌러 보세요. server.properties의 rcon 값과 같아야 합니다."
+  },
+  {
+    question: "버전을 바꾸고 싶어요",
+    answer: "상단의 MC · Skript 버튼을 누르면 환경 메뉴가 열립니다. 바꾸면 그 버전에 맞춰 자동완성과 진단이 바로 다시 계산됩니다."
+  }
+];
+
+export function HelpDialog({ open, onClose, appVersion, bindings, versions, onOpenTutorial, onOpenSettings }: Props) {
+  if (!open) {
+    return null;
+  }
+
+  const shownBindings = bindings.filter((binding) => binding.enabled).slice(0, 10);
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="help-dialog" role="dialog" aria-label="도움말">
+        <header className="help-head">
+          <div className="help-head-text">
+            <span className="help-eyebrow">
+              <LifeBuoy size={13} /> SkriptTool v{appVersion} 도움말
+            </span>
+            <h2>처음이어도 바로 쓸 수 있게 정리했습니다</h2>
+            <p>
+              세 가지만 기억하세요. 버전을 고르고, 손으로 쓰고, 저장한 뒤 리로드하면 서버에 반영됩니다.
+            </p>
+          </div>
+          <button className="icon-btn" onClick={onClose} title="도움말 닫기" aria-label="도움말 닫기">
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="help-body">
+          <section className="help-section">
+            <h3>
+              <Sparkles size={14} /> 3분 시작 가이드
+            </h3>
+            <ol className="help-steps">
+              <li>
+                <b>새 프로젝트</b>에서 Minecraft·Skript 버전을 고릅니다.
+                {versions && (
+                  <span className="help-current">
+                    지금 프로젝트: MC {versions.minecraftVersion} · Skript {versions.skriptVersion}
+                  </span>
+                )}
+              </li>
+              <li>
+                <b>main.sk</b>에 <code>on join:</code> 처럼 이벤트를 쓰고, 다음 줄을 두 칸 들여써 실행할 코드를 넣습니다.
+              </li>
+              <li>
+                <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>S</kbd> 로 저장한 뒤 상단 <b>리로드</b>를 누르면 서버에 적용됩니다.
+              </li>
+            </ol>
+            <button className="ghost-btn help-inline-action" onClick={onOpenTutorial}>
+              <BookOpen size={13} /> 캠페인 튜토리얼로 직접 따라 해 보기 <ChevronRight size={13} />
+            </button>
+          </section>
+
+          <section className="help-section">
+            <h3>
+              <ShieldCheck size={14} /> 진단 색 읽는 법
+            </h3>
+            <ul className="help-diagnostic-list">
+              {DIAGNOSTIC_GUIDE.map((item) => (
+                <li key={item.tone} className={`help-diagnostic ${item.tone}`}>
+                  <span className="help-dot" />
+                  <span>
+                    <b>{item.title}</b>
+                    <em>{item.body}</em>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="help-note">
+              진단 줄을 누르면 그 줄로 이동합니다. 애드온이 필요한 문법이면 <b>바로 추가</b> 버튼이 함께 나옵니다.
+            </p>
+          </section>
+
+          <section className="help-section">
+            <h3>
+              <Keyboard size={14} /> 지금 쓰는 단축키
+            </h3>
+            {shownBindings.length === 0 ? (
+              <p className="help-note">설정에서 단축키를 모두 껐습니다. 설정 → 단축키에서 다시 켤 수 있습니다.</p>
+            ) : (
+              <ul className="help-keys">
+                {shownBindings.map((binding) => (
+                  <li key={binding.id}>
+                    <kbd>{formatCombo(binding.combo)}</kbd>
+                    <span>{binding.label}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button className="ghost-btn help-inline-action" onClick={onOpenSettings}>
+              <Palette size={13} /> 단축키·테마 바꾸기 <ChevronRight size={13} />
+            </button>
+          </section>
+
+          <section className="help-section">
+            <h3>
+              <LifeBuoy size={14} /> 막혔을 때
+            </h3>
+            <dl className="help-trouble">
+              {TROUBLESHOOTING.map((item) => (
+                <div key={item.question}>
+                  <dt>{item.question}</dt>
+                  <dd>{item.answer}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
+
+        <footer className="help-foot">
+          <span>SkriptTool v{appVersion} · 손으로 쓰는 Skript 에디터</span>
+          <button className="primary-btn" onClick={onClose}>
+            알겠습니다
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

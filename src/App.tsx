@@ -1,626 +1,1441 @@
-import Editor, { type Monaco, type OnMount } from "@monaco-editor/react";
-import type { editor } from "monaco-editor";
 import {
-  Bug,
-  CheckCircle2,
-  FileCode2,
-  FolderOpen,
-  Package,
-  Play,
+  Blocks,
+  BookOpen,
+  Boxes,
+  Check,
+  FilePlus2,
+  Folder,
+  GraduationCap,
+  HelpCircle,
+  House,
+  ListTree,
+  PanelLeft,
+  Pencil,
   Save,
-  Search,
-  Settings,
-  TerminalSquare,
-  Wand2
+  Settings as SettingsIcon,
+  Wrench,
+  X
 } from "lucide-react";
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
-import { createDefaultEnvironment, type EnvironmentConfig } from "./catalog";
-import { ExtensionsPanel } from "./catalog/ExtensionsPanel";
-import { registerSkriptLanguage } from "./skriptLanguage";
+import type { editor } from "monaco-editor";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AddonManager } from "./addons/AddonManager";
+import { createDefaultEnvironment, findAddonPackage, toggleAddon, type EnvironmentConfig } from "./catalog";
+import { analyzeDiagnostics } from "./diagnostics/analyze";
+import { DiagnosticBar } from "./diagnostics/DiagnosticBar";
+import { countDiagnostics } from "./diagnostics/types";
+import { SkriptEditor } from "./editor/SkriptEditor";
+import { EnvironmentMenu } from "./environment/EnvironmentMenu";
+import { FlowInspector } from "./inspector/FlowInspector";
+import { LauncherScreen } from "./launcher/LauncherScreen";
+import { NewProjectDialog } from "./launcher/NewProjectDialog";
+import { buildProjectConfig, defaultRconConfig, environmentOf, parseProjectConfig, serializeProjectConfig } from "./project/config";
+import { forgetProject, loadRecents, rememberProject } from "./project/recents";
+import { newProjectMainScript } from "./project/template";
+import { PROJECT_CONFIG_FILE, type NewProjectSpec, type RecentProject, type RconConfig } from "./project/types";
+import { ReloadBanner } from "./rcon/ReloadBanner";
+import { RconSettingsDialog } from "./rcon/RconSettingsDialog";
+import { reloadStatusLine, rconEndpointLabel, type ReloadOutcome, type ReloadScope } from "./rcon/reload";
+import { SettingsPanel } from "./settings/SettingsPanel";
+import { describeError, type ErrorNotice } from "./lib/errors";
+import { ErrorBanner } from "./ui/ErrorBanner";
+import { HelpDialog } from "./ui/HelpDialog";
+import { usePersistentState } from "./lib/usePersistentState";
 import {
-  applyGeneratedAtMarker,
-  defaultInventoryBuilder,
-  defaultSendBuilder,
-  generateInventoryLines,
-  generateSendLines,
-  InventoryToolPanel,
-  inventoryLayouts,
-  openToolFromEditorLine,
-  SendToolPanel,
-  ToolDock,
-  type InventoryBuilder,
-  type SendBuilder,
-  type ToolId
-} from "./tools";
+  comboFromEvent,
+  comboMatchesEvent,
+  defaultShortcutBindings,
+  insertSnippet,
+  sanitizeShortcutBindings,
+  type ShortcutBinding,
+  type ShortcutToolId
+} from "./settings/shortcuts";
+import { defaultEditorSettings, sanitizeEditorSettings, type EditorSettings } from "./settings/types";
+import { setAddonFixHandler, setCompletionDocuments, setCompletionProject } from "./skriptLanguage";
+import { useTheme } from "./theme/ThemeProvider";
+import { ToolPalette } from "./tools/ToolPalette";
+import { TutorialView } from "./tutorial/TutorialView";
+import { WikiDialog } from "./wiki/WikiDialog";
+import { WikiPanel } from "./wiki/WikiPanel";
+import type { WikiTarget } from "./wiki/compatibility";
+import { wikiEntries } from "./wiki/wikiData";
+import { UpdateBanner } from "./updates/UpdateBanner";
+import { useUpdater } from "./updates/useUpdater";
+import {
+  createExampleWorkspace,
+  createMemoryProject,
+  createProjectOnDisk,
+  openProjectAtPath,
+  openProjectFolder,
+  writeProjectConfigText,
+  type OpenedProject
+} from "./workspace/fileSystem";
+import { FileTree } from "./workspace/FileTree";
+import { TabBar } from "./workspace/TabBar";
+import { isTabDirty, type OpenTab, type WorkspaceState } from "./workspace/types";
+import { useWorkspace } from "./workspace/useWorkspace";
+import { draftAgeLabel } from "./workspace/drafts";
+import { layoutBadge, layoutSummary } from "./workspace/layout";
 
-const starterScript = `options:
-  prefix: &6[SkriptTool]
+type Screen = "launcher" | "editor";
 
-on right click with grass block:
-  @tool:inventory
-
-command /hello:
-  trigger:
-    @tool:send
-`;
-
-type OpenFile = {
-  name: string;
-  path?: string;
-  handle?: FileSystemFileHandle;
-  content: string;
-  dirty: boolean;
-};
-
-type ActiveView = "explorer" | "setup" | "functions" | "search" | "run" | "problems" | "settings";
-type PanelView = "terminal" | "problems";
-type Severity = "error" | "warning" | "info";
-
-type Diagnostic = {
-  line: number;
-  severity: Severity;
-  message: string;
-  tip: string;
-  example: string;
-};
-
-function diagnoseSkript(content: string): Diagnostic[] {
-  return content.split(/\r\n|\r|\n/).flatMap((line, index) => {
-    const lineNumber = index + 1;
-    const trimmed = line.trim();
-    const diagnostics: Diagnostic[] = [];
-
-    if (/^@tool(?::|\s+)inventory\s*$/i.test(trimmed)) {
-      diagnostics.push({
-        line: lineNumber,
-        severity: "info",
-        message: "@tool:inventory — 오른쪽 Tool 탭에서 GUI를 편집하세요.",
-        tip: "슬롯에 아이템을 배치한 뒤 Apply로 코드를 생성합니다.",
-        example: 'open chest inventory with 1 row named "상점" to player'
-      });
-    }
-
-    if (/^@tool(?::|\s+)send\s*$/i.test(trimmed)) {
-      diagnostics.push({
-        line: lineNumber,
-        severity: "info",
-        message: "@tool:send — 오른쪽 Tool 탭에서 메시지를 작성하세요.",
-        tip: "채팅/타이틀/액션바를 고른 뒤 Apply로 코드를 생성합니다.",
-        example: 'send "&a안녕하세요" to player'
-      });
-    }
-
-    if (/^on\s+rightclick\s+with\b/i.test(trimmed)) {
-      diagnostics.push({
-        line: lineNumber,
-        severity: "warning",
-        message: "버전에 따라 rightclick 표기가 인식되지 않을 수 있습니다.",
-        tip: "Skript 버전별로 이벤트 표기가 다르게 동작할 수 있으니 right click 표기를 권장합니다.",
-        example: "on right click with grass block:"
-      });
-    }
-
-    if (/to\s+player"\s*$/i.test(trimmed)) {
-      diagnostics.push({
-        line: lineNumber,
-        severity: "error",
-        message: "줄 끝에 불필요한 따옴표가 있습니다.",
-        tip: "player 뒤의 따옴표를 제거해야 합니다.",
-        example: 'open chest inventory with 1 row named "상점" to player'
-      });
-    }
-
-    if (/set\s+slot\s+\d+\s+of\s+player's\s+current\s+inventory/i.test(trimmed)) {
-      diagnostics.push({
-        line: lineNumber,
-        severity: "warning",
-        message: "인벤토리 슬롯 번호는 보통 0부터 시작합니다.",
-        tip: "사용자에게 보이는 5번째 칸이면 실제 slot 4가 맞을 수 있습니다.",
-        example: "set slot 4 of player's current inventory to golden apple"
-      });
-    }
-
-    return diagnostics;
-  });
+function normalizeSettings(value: unknown): EditorSettings | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  return sanitizeEditorSettings(value as Partial<EditorSettings>);
 }
 
+const EXAMPLE_PROJECT_NAME = "예제 프로젝트";
+
+/** Electron인데 preload를 읽지 못했을 때 보여 주는 경고 */
+const PRELOAD_NOTICE: ErrorNotice = {
+  title: "데스크톱 기능(preload)을 불러오지 못했습니다",
+  message:
+    "폴더 선택·저장·프로젝트 열기가 동작하지 않습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.",
+  hint: "지금도 새 프로젝트는 메모리 프로젝트로 만들 수 있습니다."
+};
+
 export function App() {
-  const [file, setFile] = useState<OpenFile>({
-    name: "welcome.sk",
-    content: starterScript,
-    dirty: false
-  });
-  const [activeView, setActiveView] = useState<ActiveView>("explorer");
-  const [panelView, setPanelView] = useState<PanelView>("problems");
-  const [status, setStatus] = useState("Ready");
-  const [environment, setEnvironment] = useState<EnvironmentConfig>(() => createDefaultEnvironment());
-  const [builder, setBuilder] = useState<InventoryBuilder>(defaultInventoryBuilder);
-  const [sendBuilder, setSendBuilder] = useState<SendBuilder>(defaultSendBuilder);
-  const [selectedSlots, setSelectedSlots] = useState<number[]>([4]);
-  const [selectedItem, setSelectedItem] = useState("golden apple");
-  const [toolDockOpen, setToolDockOpen] = useState(true);
-  const [activeTool, setActiveTool] = useState<ToolId>("send");
-  const [markerLine, setMarkerLine] = useState<number | undefined>(undefined);
-  const [markerIndent, setMarkerIndent] = useState("");
+  const { theme } = useTheme();
 
-  const fallbackFileInput = useRef<HTMLInputElement>(null);
-  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
-  const monacoRef = useRef<Monaco | null>(null);
-  const decorationsRef = useRef<string[]>([]);
+  const [screen, setScreen] = useState<Screen>("launcher");
+  const [status, setStatus] = useState("새 프로젝트를 만들거나 최근 프로젝트를 여세요.");
+  const [environment, setEnvironment] = useState<EnvironmentConfig | null>(null);
+  const [projectName, setProjectName] = useState("");
+  const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
+  const [recents, setRecents] = useState<RecentProject[]>(() => loadRecents());
+  const [busy, setBusy] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [addonsOpen, setAddonsOpen] = useState(false);
+  const [focusAddonId, setFocusAddonId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<"library" | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  /** RCON 설정 모달 (리로드) */
+  const [rconSettingsOpen, setRconSettingsOpen] = useState(false);
+  /** 이 프로젝트의 RCON 주소 (비밀번호는 앱 데이터에만 저장) */
+  const [rconConfig, setRconConfig] = useState<RconConfig>(() => defaultRconConfig());
+  /** 마지막 리로드 결과 (서버 콘솔 응답 배너) */
+  const [reloadOutcome, setReloadOutcome] = useState<ReloadOutcome | null>(null);
+  const [reloading, setReloading] = useState(false);
+  /** 시각 도구 팔레트(Ctrl+I) */
+  const [toolsOpen, setToolsOpen] = useState(false);
+  /** 도움말 · 처음 쓰는 분을 위한 안내 */
+  const [helpOpen, setHelpOpen] = useState(false);
+  /** 오른쪽 패널이 무엇을 보여 줄지 — 코드 흐름 / 문법 위키 */
+  const [inspectorTab, setInspectorTab] = useState<"flow" | "wiki">("flow");
+  /** 시작 화면·에디터 어디서든 열 수 있는 문법 위키 모달 */
+  const [wikiOpen, setWikiOpen] = useState(false);
+  /** 시작 화면에서 위키를 열 때 넘겨받은 기준(런처 기본 버전) — 프로젝트가 없을 때 씁니다. */
+  const [launcherWikiTarget, setLauncherWikiTarget] = useState<WikiTarget | null>(null);
+  /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
+  const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
+  /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
+  const [environmentMenuToken, setEnvironmentMenuToken] = useState(0);
 
-  const diagnostics = useMemo(() => diagnoseSkript(file.content), [file.content]);
-  const lineCount = useMemo(() => file.content.split(/\r\n|\r|\n/).length, [file.content]);
-  const diagnosticsCount = useMemo(
-    () => ({
-      error: diagnostics.filter((item) => item.severity === "error").length,
-      warning: diagnostics.filter((item) => item.severity === "warning").length
-    }),
-    [diagnostics]
+  /**
+   * 문법 위키의 호환성 판정 기준 — 지금 프로젝트의 MC/Skript 버전과 추가한 애드온.
+   * 이 값이 위키의 "✓ 현재 버전 호환 / ⚠ MC x+ 필요 / 🔌 SkBee 필요" 판정에 쓰입니다.
+   */
+  const projectWikiTarget = useMemo<WikiTarget | null>(() => {
+    if (!environment) {
+      return null;
+    }
+    return {
+      label: "현재 프로젝트",
+      minecraftVersion: environment.minecraftVersion,
+      skriptVersion: environment.skriptVersion,
+      addonIds: environment.addons,
+      addonNames: (environment.customAddons ?? []).filter((entry) => entry.enabled !== false).map((entry) => entry.name)
+    };
+  }, [environment]);
+  /** 시작 화면에는 프로젝트가 없으니 기본값(최신 버전) 기준으로 보여 줍니다. */
+  const defaultWikiTarget = useMemo<WikiTarget>(() => {
+    const defaults = createDefaultEnvironment();
+    return {
+      label: "런처 기본값",
+      minecraftVersion: defaults.minecraftVersion,
+      skriptVersion: defaults.skriptVersion,
+      addonIds: []
+    };
+  }, []);
+
+  const openSettings = useCallback((section: "library" | null = null) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
+
+  const [editorSettings, setEditorSettings] = usePersistentState<EditorSettings>(
+    "skripttool.editor.v2",
+    defaultEditorSettings,
+    normalizeSettings
   );
 
-  const inventoryLayout = inventoryLayouts[builder.inventoryType] ?? inventoryLayouts.chest;
-  const inventorySlotCount = builder.inventoryType === "chest" ? builder.rows * 9 : inventoryLayout.slots;
+  const [shortcuts, setShortcuts] = usePersistentState<ShortcutBinding[]>(
+    "skripttool.shortcuts.v1",
+    defaultShortcutBindings,
+    sanitizeShortcutBindings
+  );
 
-  useEffect(() => {
-    setSelectedSlots((current) => current.filter((slot) => slot < inventorySlotCount));
-    setBuilder((current) => ({
-      ...current,
-      slots: Object.fromEntries(Object.entries(current.slots).filter(([slot]) => Number(slot) < inventorySlotCount))
-    }));
-  }, [inventorySlotCount]);
+  const {
+    version: appVersion,
+    status: updateStatus,
+    check: checkUpdates,
+    download: downloadUpdate,
+    install: installUpdate
+  } = useUpdater();
 
-  useEffect(() => {
-    const monaco = monacoRef.current;
-    const currentEditor = editorRef.current;
-    const model = currentEditor?.getModel();
+  const {
+    workspace,
+    tabs,
+    activeTab,
+    activePath,
+    hasDirtyTabs,
+    loadWorkspace,
+    closeWorkspace,
+    openFile,
+    refresh,
+    createFile,
+    saveTab,
+    saveTabAs,
+    updateContent,
+    closeTab,
+    activateTab,
+    pendingRestore,
+    restorePendingDraft,
+    discardPendingDraft
+  } = useWorkspace(setStatus);
 
-    if (!monaco || !currentEditor || !model) {
-      return;
-    }
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  /** 에디터가 없어도 위키 탭은 열 수 있습니다. */
+  const inspectorVisible = inspectorOpen && (Boolean(activeTab) || inspectorTab === "wiki");
+  /** 파일이 없으면 코드 흐름을 보여 줄 수 없어 위키로 대신 보여 줍니다. */
+  const inspectorTabShown: "flow" | "wiki" = inspectorTab === "flow" && !activeTab ? "wiki" : inspectorTab;
+  const [creatingFile, setCreatingFile] = useState(false);
+  const [pendingClose, setPendingClose] = useState<OpenTab | null>(null);
+  const [pendingHome, setPendingHome] = useState(false);
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  /** 파일 줄 수 (복구 안내에 사용) */
+  const countLinesOf = (text: string) => text.split(/\r\n|\r|\n/).length;
 
-    monaco.editor.setModelMarkers(
-      model,
-      "skript-tool",
-      diagnostics.map((item) => ({
-        startLineNumber: item.line,
-        endLineNumber: item.line,
-        startColumn: 1,
-        endColumn: model.getLineMaxColumn(item.line),
-        message: `${item.message}\nTIP: ${item.tip}\n예시: ${item.example}`,
-        severity:
-          item.severity === "error"
-            ? monaco.MarkerSeverity.Error
-            : item.severity === "warning"
-              ? monaco.MarkerSeverity.Warning
-              : monaco.MarkerSeverity.Info
-      }))
-    );
-
-    decorationsRef.current = currentEditor.deltaDecorations(
-      decorationsRef.current,
-      diagnostics.map((item) => ({
-        range: new monaco.Range(item.line, 1, item.line, 1),
-        options: {
-          isWholeLine: true,
-          className: item.severity === "error" ? "line-error" : item.severity === "warning" ? "line-warning" : "line-info"
-        }
-      }))
-    );
-  }, [diagnostics]);
-
-  const handleEditorMount: OnMount = (mountedEditor, monaco) => {
-    editorRef.current = mountedEditor;
-    monacoRef.current = monaco;
-    registerSkriptLanguage(monaco);
-    mountedEditor.onDidChangeCursorPosition((event) => {
-      const lineContent = mountedEditor.getModel()?.getLineContent(event.position.lineNumber) ?? "";
-      const request = openToolFromEditorLine(lineContent, event.position.lineNumber);
-      if (request) {
-        setActiveTool(request.toolId);
-        setMarkerLine(request.markerLine);
-        setMarkerIndent(request.indent);
-        setToolDockOpen(true);
-        if (request.toolId === "send") {
-          setSendBuilder(defaultSendBuilder);
-        }
-        setStatus(`Opened @tool:${request.toolId}`);
-      }
-    });
+  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  /** preload가 오래된 빌드면 폴더 선택 메서드가 없을 수 있어 메서드까지 확인합니다. */
+  const canPickLocation = typeof window.skriptApi?.pickProjectLocation === "function";
+  /**
+   * Electron으로 실행 중인데 preload가 없으면 폴더 선택·저장·프로젝트 열기가
+   * 모두 조용히 막힙니다. 메모리 프로젝트로만 돌아가고 있다는 것을 바로 알려 줍니다.
+   */
+  const preloadMissing =
+    typeof navigator !== "undefined" && /Electron/i.test(navigator.userAgent) && !window.skriptApi;
+  const [preloadDismissed, setPreloadDismissed] = useState(false);
+  /** 화면에 띄울 오류: 방금 실패한 일이 있으면 그것을, 아니면 preload 경고를 보여 줍니다. */
+  const visibleError = errorNotice ?? (preloadMissing && !preloadDismissed ? PRELOAD_NOTICE : null);
+  const dismissError = () => {
+    setErrorNotice(null);
+    setPreloadDismissed(true);
   };
 
-  async function openFile() {
-    if (!window.skriptApi) {
-      fallbackFileInput.current?.click();
-      return;
-    }
+  const diagnostics = useMemo(
+    () => (activeTab && environment ? analyzeDiagnostics(activeTab.content, { environment }) : []),
+    [activeTab, environment]
+  );
+  const counts = useMemo(() => countDiagnostics(diagnostics), [diagnostics]);
+  const lineCount = useMemo(() => (activeTab ? activeTab.content.split(/\r\n|\r|\n/).length : 0), [activeTab]);
 
-    const opened = await window.skriptApi.openSkript();
-    if (!opened) {
-      return;
-    }
+  useEffect(() => {
+    setCursor({ line: 1, column: 1 });
+  }, [activePath]);
 
-    setFile({ name: opened.name, path: opened.path, content: opened.content, dirty: false });
-    setStatus(`Opened ${opened.name}`);
-  }
+  // 프로젝트 버전·애드온과 열린 파일들을 자동완성 공급자에게 넘깁니다.
+  // 공급자는 후보를 만들 때 이 값을 읽으므로, 설정을 바꿔도 에디터를 다시 열 필요가 없습니다.
+  useEffect(() => {
+    setCompletionProject(environment);
+  }, [environment]);
 
-  async function saveFile() {
-    if (!window.skriptApi) {
-      const blob = new Blob([file.content], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = file.name.endsWith(".sk") ? file.name : `${file.name}.sk`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      setFile((current) => ({ ...current, dirty: false }));
-      setStatus(`Saved ${file.name}`);
-      return;
-    }
-
-    const saved = await window.skriptApi.saveSkript({ path: file.path, content: file.content });
-    if (!saved) {
-      return;
-    }
-
-    setFile((current) => ({ ...current, name: saved.name, path: saved.path, dirty: false }));
-    setStatus(`Saved ${saved.name}`);
-  }
-
-  async function handleFallbackOpen(event: ChangeEvent<HTMLInputElement>) {
-    const selectedFile = event.target.files?.[0];
-    event.target.value = "";
-
-    if (!selectedFile) {
-      return;
-    }
-
-    const content = await selectedFile.text();
-    setFile({ name: selectedFile.name, content, dirty: false });
-    setStatus(`Opened ${selectedFile.name}`);
-  }
-
-  function applyInventoryBuilder() {
-    setFile((current) => ({
-      ...current,
-      content: applyGeneratedAtMarker(current.content, "inventory", generateInventoryLines(builder), {
-        preferredLine: markerLine,
-        lockedIndent: markerIndent
-      }),
-      dirty: true
-    }));
-    setPanelView("problems");
-    setStatus("Applied inventory GUI to code");
-  }
-
-  function applySendBuilder() {
-    setFile((current) => ({
-      ...current,
-      content: applyGeneratedAtMarker(current.content, "send", generateSendLines(sendBuilder), {
-        preferredLine: markerLine,
-        lockedIndent: markerIndent
-      }),
-      dirty: true
-    }));
-    setSendBuilder(defaultSendBuilder);
-    setPanelView("problems");
-    setStatus("Applied send tool to code");
-  }
-
-  function renderSidebar() {
-    if (activeView === "setup") {
-      return <ExtensionsPanel environment={environment} onChange={setEnvironment} onStatus={setStatus} />;
-    }
-
-    if (activeView === "problems") {
-      return (
-        <>
-          <div className="sidebar-header">
-            <span>PROBLEMS</span>
-            <button title="Run diagnostics" onClick={() => setStatus("Diagnostics refreshed")}>
-              <CheckCircle2 size={16} />
-            </button>
-          </div>
-          <section className="workspace-block">
-            {diagnostics.length === 0 ? (
-              <div className="empty-note">No problems</div>
-            ) : (
-              diagnostics.map((item, index) => (
-                <button
-                  className={`problem-row ${item.severity}`}
-                  key={`${item.line}-${index}`}
-                  onClick={() => {
-                    editorRef.current?.revealLineInCenter(item.line);
-                    editorRef.current?.setPosition({ lineNumber: item.line, column: 1 });
-                  }}
-                >
-                  <span>Line {item.line}</span>
-                  <strong>{item.message}</strong>
-                </button>
-              ))
-            )}
-          </section>
-        </>
-      );
-    }
-
-    if (activeView === "search") {
-      return (
-        <>
-          <div className="sidebar-header">
-            <span>SEARCH</span>
-          </div>
-          <section className="workspace-block form-stack">
-            <input placeholder="Search in current file" onChange={(event) => setStatus(`Search: ${event.target.value}`)} />
-            <div className="empty-note">현재 파일 검색 UI 자리입니다.</div>
-          </section>
-        </>
-      );
-    }
-
-    if (activeView === "run") {
-      return (
-        <>
-          <div className="sidebar-header">
-            <span>RUN</span>
-            <button title="Run diagnostics" onClick={() => setPanelView("problems")}>
-              <Play size={16} />
-            </button>
-          </div>
-          <section className="workspace-block form-stack">
-            <button className="wide-command" onClick={() => setPanelView("problems")}>
-              Run diagnostics
-            </button>
-            <button className="wide-command" onClick={() => setStatus("Server console integration is planned")}>
-              Server console
-            </button>
-          </section>
-        </>
-      );
-    }
-
-    if (activeView === "settings") {
-      return (
-        <>
-          <div className="sidebar-header">
-            <span>SETTINGS</span>
-          </div>
-          <section className="workspace-block form-stack">
-            <div className="setting-line">
-              <span>Editor</span>
-              <strong>Monaco</strong>
-            </div>
-            <div className="setting-line">
-              <span>Packaging</span>
-              <strong>NSIS exe</strong>
-            </div>
-          </section>
-        </>
-      );
-    }
-
-    if (activeView === "functions") {
-      return (
-        <>
-          <div className="sidebar-header">
-            <span>TOOLS</span>
-          </div>
-          <section className="workspace-block form-stack">
-            <button
-              className="wide-command"
-              onClick={() => {
-                setSendBuilder(defaultSendBuilder);
-                setActiveTool("send");
-                setToolDockOpen(true);
-              }}
-            >
-              Open Send tool
-            </button>
-            <button
-              className="wide-command"
-              onClick={() => {
-                setActiveTool("inventory");
-                setToolDockOpen(true);
-              }}
-            >
-              Open Inventory tool
-            </button>
-            <div className="empty-note">에디터에 @tool: 을 입력한 뒤 자동완성으로도 열 수 있습니다.</div>
-          </section>
-        </>
-      );
-    }
-
-    return (
-      <>
-        <div className="sidebar-header">
-          <span>EXPLORER</span>
-          <button title="Open Skript file" onClick={openFile}>
-            <FolderOpen size={16} />
-          </button>
-        </div>
-        <section className="workspace-block">
-          <div className="workspace-title">SKRIPT WORKSPACE</div>
-          <button className="file-row selected" onClick={() => setStatus(`Focused ${file.name}`)}>
-            <FileCode2 size={16} />
-            <span>{file.name}</span>
-            {file.dirty && <span className="dirty-dot" aria-label="Unsaved changes" />}
-          </button>
-          <div className="environment-summary">
-            <span>MC {environment.minecraftVersion}</span>
-            <span>Skript {environment.skriptVersion}</span>
-            <span>{environment.addons.length} addons</span>
-          </div>
-        </section>
-      </>
+  useEffect(() => {
+    setCompletionDocuments(
+      tabs.map((tab) => ({ path: tab.path, name: tab.name, content: tab.content })),
+      activePath
     );
-  }
+  }, [tabs, activePath]);
+
+  const remember = useCallback((state: WorkspaceState, name: string, env: EnvironmentConfig) => {
+    if (state.kind === "memory") {
+      return;
+    }
+    const entry: RecentProject = {
+      id: state.root.path,
+      name,
+      path: state.root.path,
+      kind: state.kind,
+      minecraftVersion: env.minecraftVersion,
+      skriptVersion: env.skriptVersion,
+      addonCount: env.addons.length + (env.customAddons ?? []).filter((entry) => entry.enabled !== false).length,
+      openedAt: new Date().toISOString()
+    };
+    setRecents((previous) => rememberProject(previous, entry));
+  }, []);
+
+  const jumpToLine = useCallback((line: number) => {
+    const mounted = editorRef.current;
+    if (!mounted) {
+      setCursor({ line, column: 1 });
+      return;
+    }
+    mounted.revealLineInCenter(line);
+    mounted.setPosition({ lineNumber: line, column: 1 });
+    mounted.focus();
+  }, []);
+
+  const startNewFile = useCallback(() => {
+    setSidebarOpen(true);
+    setCreatingFile(true);
+  }, []);
+
+  /** 문법 위키의 '삽입' — 지금 보고 있는 에디터 커서 자리에 코드를 넣습니다. */
+  const insertFromWiki = useCallback((code: string, label: string) => {
+    const inserted = insertSnippet(code);
+    setStatus(
+      inserted
+        ? `문법 위키 · ${label} 코드를 커서 위치에 넣었습니다.`
+        : "문법 위키 · 코드를 넣을 파일을 먼저 열어 주세요."
+    );
+  }, []);
+
+  /** 우측 패널을 문법 위키로 엽니다 (이미 열려 있으면 코드 흐름으로 되돌립니다). */
+  const toggleWikiPanel = useCallback(() => {
+    if (inspectorOpen && inspectorTab === "wiki") {
+      setInspectorTab("flow");
+      return;
+    }
+    setInspectorTab("wiki");
+    setInspectorOpen(true);
+  }, [inspectorOpen, inspectorTab]);
+
+  /** `applyOpened` : 열린 폴더/생성된 프로젝트를 편집 화면으로 올립니다. */
+  const applyOpened = useCallback(
+    async (opened: OpenedProject) => {
+      setErrorNotice(null);
+      const parsed = parseProjectConfig(opened.configText, opened.state.root.name);
+      const env = environmentOf(parsed.config);
+      await loadWorkspace(opened.state);
+      setProjectName(parsed.config.name);
+      setProjectCreatedAt(parsed.config.createdAt ?? null);
+      setEnvironment(env);
+      setRconConfig(parsed.config.rcon ?? defaultRconConfig());
+      setReloadOutcome(null);
+      setScreen("editor");
+      setRecents((previous) => {
+        if (opened.state.kind === "memory") {
+          return previous;
+        }
+        return rememberProject(previous, {
+          id: opened.state.root.path,
+          name: parsed.config.name,
+          path: opened.state.root.path,
+          kind: opened.state.kind,
+          minecraftVersion: env.minecraftVersion,
+          skriptVersion: env.skriptVersion,
+          addonCount: env.addons.length + (env.customAddons ?? []).filter((entry) => entry.enabled !== false).length,
+          openedAt: new Date().toISOString()
+        });
+      });
+
+      if (!opened.configText || parsed.recovered) {
+        const config = buildProjectConfig(parsed.config.name, env, {
+          createdAt: parsed.config.createdAt
+        });
+        await writeProjectConfigText(opened.state, serializeProjectConfig(config));
+        setStatus(
+          opened.configText
+            ? `${parsed.config.name}: 설정 파일을 읽지 못해 기본값으로 열고 새로 저장했습니다.`
+            : `${parsed.config.name} 폴더에 설정 파일이 없어 기본값으로 열고 .skripttool.json을 저장했습니다.`
+        );
+      } else {
+        const layoutNote =
+          opened.state.layout && opened.state.layout.kind !== "scripts"
+            ? ` · ${layoutSummary(opened.state.layout)}`
+            : "";
+        setStatus(
+          `${parsed.config.name} 열기 완료 · MC ${env.minecraftVersion} · Skript ${env.skriptVersion} · 애드온 ${env.addons.length}${layoutNote}`
+        );
+      }
+    },
+    [loadWorkspace]
+  );
+
+  const handleCreateProject = useCallback(
+    async (spec: NewProjectSpec) => {
+      const config = buildProjectConfig(spec.name, spec.environment);
+      const configText = serializeProjectConfig(config);
+      const mainContent = newProjectMainScript(spec.name, spec.environment);
+
+      let opened: OpenedProject;
+      if (canPickLocation && spec.parentPath) {
+        opened = await createProjectOnDisk(spec.parentPath, spec.name, configText, mainContent);
+      } else {
+        const memory = createMemoryProject(spec.name, mainContent, configText);
+        opened = { state: memory.state, configText };
+      }
+
+      await applyOpened(opened);
+      setNewProjectOpen(false);
+      setStatus(
+        `"${spec.name}" 프로젝트를 만들었습니다 · MC ${spec.environment.minecraftVersion} · Skript ${
+          spec.environment.skriptVersion
+        } · 애드온 ${spec.environment.addons.length}`
+      );
+    },
+    [applyOpened, canPickLocation]
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    setBusy(true);
+    try {
+      const opened = await openProjectFolder();
+      if (!opened) {
+        return;
+      }
+      await applyOpened(opened);
+    } catch (error) {
+      const message = describeError(error);
+      setStatus(`프로젝트 열기 실패: ${message}`);
+      setErrorNotice({
+        title: "프로젝트를 열지 못했습니다",
+        message,
+        hint: "폴더에 접근 권한이 있는지 확인한 뒤 아래 버튼으로 다시 시도하거나, 새 프로젝트를 만들어 보세요."
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [applyOpened]);
+
+  const handleOpenRecent = useCallback(
+    async (recent: RecentProject) => {
+      if (recent.kind !== "electron") {
+        setStatus("브라우저 폴더는 보안상 경로로 다시 열 수 없습니다. '프로젝트 열기'로 직접 선택해 주세요.");
+        return;
+      }
+      setBusy(true);
+      try {
+        const opened = await openProjectAtPath(recent.path);
+        await applyOpened(opened);
+      } catch (error) {
+        const message = describeError(error);
+        setStatus(`프로젝트를 열지 못했습니다: ${message}`);
+        setErrorNotice({
+          title: `'${recent.name}' 프로젝트를 열지 못했습니다`,
+          message,
+          hint: `${recent.path} · 실패한 항목은 최근 목록에서 지웠습니다. 다른 폴더를 고르려면 '프로젝트 열기'를 쓰세요.`
+        });
+        setRecents((previous) => forgetProject(previous, recent.id));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [applyOpened]
+  );
+
+  const handleBrowseExample = useCallback(async () => {
+    const env = createDefaultEnvironment();
+    const configText = serializeProjectConfig(buildProjectConfig(EXAMPLE_PROJECT_NAME, env));
+    const example = createExampleWorkspace(configText);
+    await loadWorkspace(example.state);
+    setProjectName(EXAMPLE_PROJECT_NAME);
+    setProjectCreatedAt(null);
+    setEnvironment(env);
+    setScreen("editor");
+    setStatus("예제 워크스페이스 · examples/diagnostics.sk 에서 줄 색(빨간줄·노란줄)을 확인해 보세요.");
+  }, [loadWorkspace]);
+
+  /** 환경(버전·애드온) 변경 → .skripttool.json 즉시 저장 + 최근 목록 갱신 */
+  const persistEnvironment = useCallback(
+    async (next: EnvironmentConfig, note: string) => {
+      setEnvironment(next);
+      if (!workspace) {
+        setStatus(note);
+        return;
+      }
+      try {
+        const config = buildProjectConfig(projectName || workspace.root.name, next, {
+          createdAt: projectCreatedAt ?? undefined,
+          rcon: rconConfig
+        });
+        await writeProjectConfigText(workspace, serializeProjectConfig(config));
+        remember(workspace, config.name, next);
+        setStatus(`${note} · ${PROJECT_CONFIG_FILE} 저장됨`);
+      } catch (error) {
+        setStatus(`${note} · 설정 저장 실패: ${describeError(error)}`);
+      }
+    },
+    [projectCreatedAt, projectName, rconConfig, remember, workspace]
+  );
+
+  /** RCON 주소는 .skripttool.json 에 저장하고, 비밀번호는 main 이 앱 데이터에 따로 저장합니다. */
+  const persistRconConfig = useCallback(
+    async (next: RconConfig) => {
+      setRconConfig(next);
+      if (!workspace || !environment) {
+        return;
+      }
+      try {
+        const config = buildProjectConfig(projectName || workspace.root.name, environment, {
+          createdAt: projectCreatedAt ?? undefined,
+          rcon: next
+        });
+        await writeProjectConfigText(workspace, serializeProjectConfig(config));
+        setStatus(`RCON 주소 ${rconEndpointLabel(next)} 저장됨 · 비밀번호는 앱 데이터에만 둡니다.`);
+      } catch (error) {
+        setStatus(`RCON 주소 저장 실패: ${describeError(error)}`);
+      }
+    },
+    [environment, projectCreatedAt, projectName, workspace]
+  );
+
+  /**
+   * 🔄 리로드 — 미저장 변경을 먼저 저장하고, 서버 RCON 으로 `sk reload` 를 보냅니다.
+   * 응답은 배너·상태줄에 그대로 보여 줍니다.
+   */
+  const handleReload = useCallback(
+    async (scope: ReloadScope) => {
+      const api = window.skriptApi;
+      const scriptPath = scope === "file" ? activeTab?.relativePath ?? null : null;
+      if (!workspace || workspace.kind !== "electron" || !api?.rcon) {
+        const outcome: ReloadOutcome = {
+          ok: false,
+          command: "",
+          response: "",
+          message: "리로드는 데스크톱 앱에서 서버 plugins 폴더(또는 스크립트 폴더)를 연 때만 됩니다.",
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+        return;
+      }
+      if (scope === "file" && !activeTab) {
+        setStatus("리로드할 파일을 먼저 열어 주세요.");
+        return;
+      }
+      setReloading(true);
+      try {
+        // 저장하지 않은 변경이 있으면 먼저 저장합니다. (서버가 최신 파일을 읽도록)
+        // 전체 리로드는 모든 파일을 다시 읽으므로 열린 탭 전부를 저장합니다.
+        const dirtyTabs = tabs.filter((tab) => isTabDirty(tab));
+        const toSave = scope === "all" ? dirtyTabs : dirtyTabs.filter((tab) => tab.path === activeTab?.path);
+        for (const tab of toSave) {
+          const saved = await saveTab(tab.path);
+          if (!saved) {
+            const outcome: ReloadOutcome = {
+              ok: false,
+              command: "",
+              response: "",
+              message: `${tab.name} 을(를) 저장하지 못해 리로드를 멈췄습니다.`,
+              scope,
+              scriptName: scriptPath,
+              at: new Date().toISOString()
+            };
+            setReloadOutcome(outcome);
+            setStatus(reloadStatusLine(outcome));
+            return;
+          }
+        }
+        const result = await api.rcon.reload(rconConfig.host, rconConfig.port, scriptPath);
+        const outcome: ReloadOutcome = {
+          ok: result.ok,
+          command: result.command,
+          response: result.response,
+          message: result.message,
+          elapsedMs: result.elapsedMs,
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+      } catch (error) {
+        const outcome: ReloadOutcome = {
+          ok: false,
+          command: "",
+          response: "",
+          message: describeError(error),
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+      } finally {
+        setReloading(false);
+      }
+    },
+    [activeTab, rconConfig.host, rconConfig.port, saveTab, tabs, workspace]
+  );
+
+  const handleQuickAddAddon = useCallback(
+    (addonId: string) => {
+      if (!environment) {
+        return;
+      }
+      const result = toggleAddon(environment, addonId);
+      const addonName = findAddonPackage(addonId)?.name ?? addonId;
+      if (result.blockedReason) {
+        setFocusAddonId(addonId);
+        setAddonsOpen(true);
+        setStatus(`${addonName}을(를) 추가할 수 없습니다: ${result.blockedReason}`);
+        return;
+      }
+      void persistEnvironment(
+        result.environment,
+        result.added
+          ? `${addonName} 애드온을 추가했습니다. 진단과 자동완성이 갱신됩니다.`
+          : `${addonName} 애드온을 제거했습니다.`
+      );
+    },
+    [environment, persistEnvironment]
+  );
+
+  useEffect(() => {
+    setAddonFixHandler(handleQuickAddAddon);
+    return () => setAddonFixHandler(null);
+  }, [handleQuickAddAddon]);
+
+  const goHome = useCallback(() => {
+    setScreen("launcher");
+    closeWorkspace();
+    setEnvironment(null);
+    setProjectName("");
+    setProjectCreatedAt(null);
+    setErrorNotice(null);
+    setReloadOutcome(null);
+    setRconConfig(defaultRconConfig());
+    setStatus("새 프로젝트를 만들거나 최근 프로젝트를 여세요.");
+  }, [closeWorkspace]);
+
+  const requestGoHome = useCallback(() => {
+    if (hasDirtyTabs) {
+      setPendingHome(true);
+      return;
+    }
+    goHome();
+  }, [goHome, hasDirtyTabs]);
+
+  /** 단축키 액션 중 '도구 열기'를 실행합니다. */
+  const runToolShortcut = useCallback(
+    (tool: ShortcutToolId) => {
+      switch (tool) {
+        case "open-tools":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 도구 팔레트를 쓸 수 있습니다.");
+            return;
+          }
+          setToolsOpen((value) => !value);
+          return;
+        case "toggle-inspector":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 코드 흐름 패널을 쓸 수 있습니다.");
+            return;
+          }
+          setInspectorOpen((value) => !value);
+          return;
+        case "toggle-sidebar":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 파일 목록을 쓸 수 있습니다.");
+            return;
+          }
+          setSidebarOpen((value) => !value);
+          return;
+        case "open-settings":
+          openSettings(null);
+          return;
+        case "open-tutorial":
+          setTutorialOpen(true);
+          return;
+        case "open-environment":
+          if (!environment) {
+            setStatus("프로젝트를 열면 환경(MC/Skript/애드온) 메뉴를 쓸 수 있습니다.");
+            return;
+          }
+          setEnvironmentMenuToken((value) => value + 1);
+          return;
+        case "open-addons":
+          if (!environment) {
+            setStatus("프로젝트를 연 뒤에 확장을 관리할 수 있습니다.");
+            return;
+          }
+          setFocusAddonId(null);
+          setAddonsOpen(true);
+          return;
+        case "save-file":
+          if (!activeTab) {
+            setStatus("저장할 파일이 없습니다.");
+            return;
+          }
+          void saveTab();
+          return;
+        case "new-file":
+          if (!workspace) {
+            setStatus("프로젝트를 연 뒤에 파일을 만들 수 있습니다.");
+            return;
+          }
+          startNewFile();
+          return;
+        case "open-project":
+          void handleOpenProject();
+          return;
+      }
+    },
+    [activeTab, environment, handleOpenProject, openSettings, saveTab, startNewFile, workspace]
+  );
+
+  /**
+   * Electron 앱 메뉴(파일·편집·보기·도움말)에서 온 액션을 앱의 실제 동작에 연결합니다.
+   * preload가 오래된 빌드면 onMenuAction이 없을 수 있어 메서드까지 확인합니다.
+   */
+  useEffect(() => {
+    const api = window.skriptApi;
+    if (!api || typeof api.onMenuAction !== "function") {
+      return;
+    }
+    return api.onMenuAction((action) => {
+      switch (action) {
+        case "new-project":
+          setNewProjectOpen(true);
+          return;
+        case "open-project":
+          void handleOpenProject();
+          return;
+        case "new-file":
+          runToolShortcut("new-file");
+          return;
+        case "save":
+          runToolShortcut("save-file");
+          return;
+        case "save-as":
+          void saveTabAs();
+          return;
+        case "toggle-sidebar":
+          runToolShortcut("toggle-sidebar");
+          return;
+        case "toggle-inspector":
+          runToolShortcut("toggle-inspector");
+          return;
+        case "open-tutorial":
+          runToolShortcut("open-tutorial");
+          return;
+        case "open-settings":
+          runToolShortcut("open-settings");
+          return;
+        case "check-updates":
+          void checkUpdates();
+          return;
+        default:
+          return;
+      }
+    });
+  }, [checkUpdates, handleOpenProject, runToolShortcut, saveTabAs]);
+
+  /**
+   * 사용자 단축키는 캡처 단계에서 먼저 처리합니다.
+   * Monaco의 Ctrl+I(제안 목록), Ctrl+Shift+F 같은 내장 키바인딩보다 앞서고,
+   * 앱의 기본 단축키(Ctrl+S 등)보다도 먼저 실행됩니다.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const inFormField = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+      );
+      const inMonaco = Boolean(
+        target && typeof target.closest === "function" && target.closest(".monaco-editor")
+      );
+      // 설정 입력창 등에서 타이핑할 때는 단축키를 가로채지 않습니다.
+      if (inFormField && !inMonaco) {
+        return;
+      }
+      if (!comboFromEvent(event)) {
+        return;
+      }
+      const binding = shortcuts.find((item) => item.enabled && comboMatchesEvent(item.combo, event));
+      if (!binding) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (binding.action.type === "insert") {
+        const inserted = insertSnippet(binding.action.code);
+        setStatus(
+          inserted
+            ? `단축키 · ${binding.label} 코드를 넣었습니다.`
+            : `'${binding.label}' 단축키는 에디터에서만 코드를 넣을 수 있습니다.`
+        );
+        return;
+      }
+      runToolShortcut(binding.action.tool);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [runToolShortcut, shortcuts]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (screen === "launcher") {
+        if (key === "o") {
+          event.preventDefault();
+          void handleOpenProject();
+        } else if (key === "n") {
+          event.preventDefault();
+          setNewProjectOpen(true);
+        }
+        return;
+      }
+      if (key === "s") {
+        event.preventDefault();
+        // 다른 이름으로 저장은 Ctrl+Alt+S. Ctrl+Shift+S는 코드 삽입 단축키(기본 프리셋)와 겹치지 않게 비워 둡니다.
+        if (event.altKey) {
+          void saveTabAs();
+        } else if (!event.shiftKey) {
+          void saveTab();
+        }
+      } else if (key === "o") {
+        event.preventDefault();
+        void handleOpenProject();
+      } else if (key === "n") {
+        event.preventDefault();
+        startNewFile();
+      } else if (key === "e") {
+        event.preventDefault();
+        setFocusAddonId(null);
+        setAddonsOpen(true);
+      } else if (key === "b") {
+        event.preventDefault();
+        setSidebarOpen((value) => !value);
+      } else if (key === "i" && event.shiftKey) {
+        event.preventDefault();
+        setInspectorOpen((value) => !value);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleOpenProject, saveTab, saveTabAs, screen, startNewFile]);
+
+  const requestClose = (tab: OpenTab) => {
+    if (isTabDirty(tab)) {
+      setPendingClose(tab);
+      return;
+    }
+    closeTab(tab.path);
+  };
+
+  const saveAndClose = async () => {
+    if (!pendingClose) {
+      return;
+    }
+    const saved = await saveTab(pendingClose.path);
+    if (saved) {
+      closeTab(pendingClose.path);
+    }
+    setPendingClose(null);
+  };
+
+  const saveAllAndGoHome = async () => {
+    // 저장에 실패한 파일이 있으면 홈으로 나가지 않습니다.
+    // (나가 버리면 디스크에는 예전 내용이 남고, 화면에서도 사라져 고치기 어렵습니다)
+    for (const tab of tabs) {
+      if (!isTabDirty(tab)) {
+        continue;
+      }
+      const saved = await saveTab(tab.path);
+      if (!saved) {
+        setStatus(`${tab.name} 저장에 실패해 시작 화면으로 이동하지 않았습니다.`);
+        setErrorNotice({
+          title: `${tab.name}을(를) 저장하지 못했습니다`,
+          message: "폴더 쓰기 권한이나 디스크 공간을 확인한 뒤 다시 시도해 주세요.",
+          hint: "편집 내용은 임시 저장되어 있으니, 이 프로젝트를 다시 열면 복구할 수 있습니다."
+        });
+        return;
+      }
+    }
+    setPendingHome(false);
+    goHome();
+  };
+
+  const kindLabel =
+    workspace?.kind === "electron" ? "로컬 폴더" : workspace?.kind === "browser" ? "브라우저 폴더" : "메모리 프로젝트";
+  const layoutTag = layoutBadge(workspace?.layout);
+  const configPathLabel = workspace
+    ? workspace.kind === "electron"
+      ? `${workspace.root.path}/${PROJECT_CONFIG_FILE}`
+      : workspace.kind === "browser"
+        ? `${PROJECT_CONFIG_FILE} (브라우저 폴더)`
+        : `${PROJECT_CONFIG_FILE} (메모리 · 저장 안 됨)`
+    : PROJECT_CONFIG_FILE;
+
+  const showEditor = screen === "editor" && workspace && environment;
 
   return (
-    <main className="app-shell">
-      <input ref={fallbackFileInput} className="hidden-file-input" type="file" accept=".sk,text/plain" onChange={handleFallbackOpen} />
-
-      <aside className="activity-bar" aria-label="Primary navigation">
-        <button className={`activity ${activeView === "explorer" ? "active" : ""}`} title="Explorer" onClick={() => setActiveView("explorer")}>
-          <FileCode2 size={21} />
-        </button>
-        <button className={`activity ${activeView === "setup" ? "active" : ""}`} title="Extensions" onClick={() => setActiveView("setup")}>
-          <Package size={21} />
-        </button>
-        <button
-          className={`activity ${activeView === "functions" ? "active" : ""}`}
-          title="Tools"
-          onClick={() => {
-            setActiveView("functions");
-            setToolDockOpen(true);
+    <>
+      {!showEditor ? (
+        <LauncherScreen
+          recents={recents}
+          busy={busy}
+          status={status}
+          error={visibleError}
+          onDismissError={dismissError}
+          onNewProject={() => setNewProjectOpen(true)}
+          onOpenProject={() => void handleOpenProject()}
+          onOpenRecent={(recent) => void handleOpenRecent(recent)}
+          onRemoveRecent={(id) => setRecents((previous) => forgetProject(previous, id))}
+          onBrowseExample={() => void handleBrowseExample()}
+          onOpenSettings={() => openSettings(null)}
+          onOpenTutorial={() => setTutorialOpen(true)}
+          onOpenWiki={(target) => {
+            setLauncherWikiTarget(target ?? defaultWikiTarget);
+            setWikiOpen(true);
           }}
-        >
-          <Wand2 size={21} />
-        </button>
-        <button className={`activity ${activeView === "search" ? "active" : ""}`} title="Search" onClick={() => setActiveView("search")}>
-          <Search size={21} />
-        </button>
-        <button className={`activity ${activeView === "run" ? "active" : ""}`} title="Run" onClick={() => setActiveView("run")}>
-          <Play size={21} />
-        </button>
-        <button className={`activity ${activeView === "problems" ? "active" : ""}`} title="Problems" onClick={() => setActiveView("problems")}>
-          <Bug size={21} />
-        </button>
-        <button className={`activity bottom ${activeView === "settings" ? "active" : ""}`} title="Settings" onClick={() => setActiveView("settings")}>
-          <Settings size={21} />
-        </button>
-      </aside>
-
-      <aside className="sidebar">{renderSidebar()}</aside>
-
-      <section className="workbench">
-        <header className="titlebar">
-          <div className="tab active-tab">
-            <FileCode2 size={15} />
-            <span>{file.name}</span>
-            {file.dirty && <span className="unsaved">*</span>}
-          </div>
-          <div className="toolbar">
-            <button title="Open Skript file" onClick={openFile}>
-              <FolderOpen size={17} />
+          wikiTarget={defaultWikiTarget}
+          onOpenHelp={() => setHelpOpen(true)}
+          onCheckUpdates={() => void checkUpdates()}
+          appVersion={appVersion}
+        />
+      ) : (
+        <div className="app-shell">
+          {visibleError && (
+            <div className="error-banner-float">
+              <ErrorBanner
+                notice={visibleError}
+                onDismiss={dismissError}
+                retry={{ label: "프로젝트 열기 다시 시도", run: () => void handleOpenProject() }}
+              />
+            </div>
+          )}
+          <header className="topbar">
+            <button className="brand brand-button" title="시작 화면으로 (프로젝트 목록)" onClick={requestGoHome}>
+              <span className="brand-mark">S</span>
+              <span className="brand-name">SkriptTool</span>
+              <span className="brand-version">v2</span>
             </button>
-            <button title="Save Skript file" onClick={saveFile}>
-              <Save size={17} />
-            </button>
-            <button
-              title="Run diagnostics"
-              onClick={() => {
-                setActiveView("problems");
-                setPanelView("problems");
-                setStatus("Diagnostics refreshed");
-              }}
-            >
-              <CheckCircle2 size={17} />
-            </button>
-          </div>
-        </header>
 
-        <div className={`main-area ${toolDockOpen ? "" : "dock-closed"}`}>
-          <div className="editor-area">
-            <Editor
-              height="100%"
-              language="skript"
-              theme="vs-dark"
-              value={file.content}
-              onMount={handleEditorMount}
-              onChange={(value) => setFile((current) => ({ ...current, content: value ?? "", dirty: true }))}
-              options={{
-                fontFamily: "JetBrains Mono, Consolas, 'Courier New', monospace",
-                fontSize: 14,
-                minimap: { enabled: true },
-                smoothScrolling: true,
-                tabSize: 2,
-                wordWrap: "on",
-                automaticLayout: true,
-                tabCompletion: "on",
-                suggestOnTriggerCharacters: true,
-                acceptSuggestionOnEnter: "on",
-                scrollBeyondLastLine: false,
-                renderWhitespace: "selection"
-              }}
-            />
-          </div>
+            <button className="icon-btn" title="시작 화면" onClick={requestGoHome}>
+              <House size={15} />
+            </button>
 
-          {toolDockOpen && (
-            <ToolDock
-              activeTool={activeTool}
-              onActiveToolChange={(toolId) => {
-                setActiveTool(toolId);
-                if (toolId === "send") {
-                  setSendBuilder(defaultSendBuilder);
-                }
-                setStatus(`Switched to @tool:${toolId}`);
-              }}
-              onClose={() => setToolDockOpen(false)}
-            >
-              {activeTool === "send" ? (
-                <SendToolPanel builder={sendBuilder} onChange={setSendBuilder} onApply={applySendBuilder} />
-              ) : (
-                <InventoryToolPanel
-                  builder={builder}
-                  selectedSlots={selectedSlots}
-                  selectedItem={selectedItem}
-                  minecraftVersion={environment.minecraftVersion}
-                  onBuilderChange={setBuilder}
-                  onSelectedSlotsChange={setSelectedSlots}
-                  onSelectedItemChange={setSelectedItem}
-                  onStatus={setStatus}
-                  onApply={applyInventoryBuilder}
+            <div className="topbar-project" title={workspace?.root.path}>
+              <Folder size={13} />
+              <span className="project-name">{projectName || workspace?.root.name}</span>
+              <span className="project-sep">·</span>
+              <span className="project-mode">{kindLabel}</span>
+              {layoutTag && <span className="project-layout" title={layoutSummary(workspace?.layout)}>{layoutTag}</span>}
+            </div>
+
+            <div className="topbar-spacer" />
+
+            <div className="topbar-actions">
+              <button className="mini-btn" onClick={() => setNewProjectOpen(true)} title="새 프로젝트 만들기">
+                <FilePlus2 size={13} /> 새 프로젝트
+              </button>
+              {!sidebarOpen && (
+                <button className="icon-btn" title="사이드바 열기 (Ctrl/Cmd+B)" onClick={() => setSidebarOpen(true)}>
+                  <PanelLeft size={16} />
+                </button>
+              )}
+              {environment && (
+                <EnvironmentMenu
+                  environment={environment}
+                  openToken={environmentMenuToken}
+                  onChange={(next, note) => void persistEnvironment(next, note)}
+                  onOpenAddons={() => {
+                    setFocusAddonId(null);
+                    setAddonsOpen(true);
+                  }}
+                  onOpenLibrary={() => openSettings("library")}
                 />
               )}
-            </ToolDock>
-          )}
-        </div>
-
-        <section className="panel">
-          <div className="panel-tabs">
-            <button className={`panel-tab ${panelView === "terminal" ? "active-panel" : ""}`} onClick={() => setPanelView("terminal")}>
-              <TerminalSquare size={15} />
-              Terminal
-            </button>
-            <button className={`panel-tab ${panelView === "problems" ? "active-panel" : ""}`} onClick={() => setPanelView("problems")}>
-              <Bug size={15} />
-              Problems {diagnostics.length}
-            </button>
-          </div>
-          {panelView === "terminal" ? (
-            <div className="terminal-output">
-              <div>$ skript-tool --status</div>
-              <div>Ready · {status}</div>
+              <button
+                className="icon-btn addon-button"
+                title="확장(애드온) 관리 (Ctrl/Cmd+E)"
+                onClick={() => {
+                  setFocusAddonId(null);
+                  setAddonsOpen(true);
+                }}
+              >
+                <Boxes size={16} />
+                {environment && environment.addons.length > 0 && (
+                  <span className="addon-badge">{environment.addons.length}</span>
+                )}
+              </button>
+              <button
+                className={`icon-btn ${toolsOpen ? "active" : ""}`}
+                title="도구 팔레트 · 시각 빌더 (Ctrl/Cmd+I)"
+                onClick={() => setToolsOpen(true)}
+              >
+                <Wrench size={15} />
+              </button>
+              <button
+                className={`icon-btn ${inspectorOpen ? "active" : ""}`}
+                title="코드 흐름 패널 (Ctrl/Cmd+Shift+I)"
+                onClick={() => {
+                  if (inspectorOpen && inspectorTab === "flow") {
+                    setInspectorOpen(false);
+                    return;
+                  }
+                  setInspectorTab("flow");
+                  setInspectorOpen(true);
+                }}
+              >
+                <ListTree size={16} />
+              </button>
+              <button
+                className={`icon-btn ${inspectorOpen && inspectorTab === "wiki" ? "active" : ""}`}
+                title={`문법 위키 — event · effect · condition · expression · structure ${wikiEntries.length}개 (우측 패널)`}
+                onClick={toggleWikiPanel}
+              >
+                <BookOpen size={16} />
+              </button>
+              <button
+                className={`icon-btn ${tutorialOpen ? "active" : ""}`}
+                title="캠페인 튜토리얼 (Ctrl/Cmd+Shift+T)"
+                onClick={() => setTutorialOpen(true)}
+              >
+                <GraduationCap size={16} />
+              </button>
+              <button
+                className="icon-btn"
+                title="도움말 — 시작 가이드 · 진단 색 · 단축키 · 막혔을 때"
+                onClick={() => setHelpOpen(true)}
+                aria-label="도움말 열기"
+              >
+                <HelpCircle size={16} />
+              </button>
+              <button className="icon-btn" title="공용 마크 리소스 라이브러리" onClick={() => openSettings("library")}>
+                <Blocks size={16} />
+              </button>
+              <button className="icon-btn" title="설정 (Ctrl/Cmd+,)" onClick={() => openSettings(null)}>
+                <SettingsIcon size={16} />
+              </button>
+              <button
+                className={`version-chip ${updateStatus.state === "available" ? "has-update" : ""}`}
+                title={`SkriptTool v${appVersion} · 클릭해서 업데이트 확인`}
+                onClick={() => void checkUpdates()}
+              >
+                v{appVersion}
+                {updateStatus.state === "available" && <span className="version-dot" />}
+              </button>
             </div>
-          ) : (
-            <div className="problems-panel">
-              {diagnostics.length === 0 ? (
-                <div className="empty-note">No problems detected.</div>
-              ) : (
-                diagnostics.map((item, index) => (
-                  <div className={`problem-detail ${item.severity}`} key={`panel-${item.line}-${index}`}>
-                    <strong>
-                      Line {item.line}: {item.message}
-                    </strong>
-                    <span>TIP: {item.tip}</span>
-                    <code>{item.example}</code>
+          </header>
+
+          <div className="app-body">
+            {sidebarOpen && (
+              <aside className="sidebar">
+                <FileTree
+                  workspace={workspace!}
+                  activePath={activePath}
+                  onOpenFile={(node) => void openFile(node)}
+                  onOpenFolder={() => void handleOpenProject()}
+                  onRefresh={() => void refresh()}
+                  onCreateFile={createFile}
+                  onCollapse={() => setSidebarOpen(false)}
+                  creating={creatingFile}
+                  onRequestCreate={() => setCreatingFile(true)}
+                  onCancelCreate={() => setCreatingFile(false)}
+                />
+              </aside>
+            )}
+
+            <main className="workbench">
+              <TabBar
+                tabs={tabs}
+                activePath={activePath}
+                onActivate={activateTab}
+                onClose={requestClose}
+                onNewFile={startNewFile}
+                onSave={() => void saveTab()}
+                onSaveAs={() => void saveTabAs()}
+                canSave={Boolean(activeTab)}
+                onReload={() => void handleReload("file")}
+                onReloadAll={() => void handleReload("all")}
+                onOpenRconSettings={() => setRconSettingsOpen(true)}
+                reloading={reloading}
+                rconLabel={rconEndpointLabel(rconConfig)}
+              />
+
+              <ReloadBanner
+                outcome={reloadOutcome}
+                onClose={() => setReloadOutcome(null)}
+                onOpenSettings={() => setRconSettingsOpen(true)}
+              />
+
+              <div className={`editor-region ${inspectorVisible ? "with-inspector" : ""}`}>
+                <div className="editor-area">
+                  {activeTab ? (
+                    <SkriptEditor
+                      tab={activeTab}
+                      theme={theme}
+                      settings={editorSettings}
+                      diagnostics={diagnostics}
+                      onContentChange={(value) => updateContent(activeTab.path, value)}
+                      onCursorChange={(line, column) => setCursor({ line, column })}
+                      onEditorReady={(mounted) => {
+                        editorRef.current = mounted;
+                      }}
+                    />
+                  ) : (
+                    <div className="editor-empty">
+                      <FilePlus2 size={20} />
+                      <p>왼쪽에서 .sk 파일을 선택하거나 새 파일을 만드세요.</p>
+                      <button className="ghost-btn" onClick={() => setCreatingFile(true)}>
+                        새 파일
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {inspectorVisible && (
+                  <div className="inspector-stack">
+                    <nav className="inspector-tabs" role="tablist" aria-label="오른쪽 패널">
+                      <button
+                        role="tab"
+                        aria-selected={inspectorTabShown === "flow"}
+                        className={`inspector-tab ${inspectorTabShown === "flow" ? "active" : ""}`}
+                        onClick={() => setInspectorTab("flow")}
+                        disabled={!activeTab}
+                        title="지금 파일이 어떤 순서로 실행되는지"
+                      >
+                        <ListTree size={12} /> 코드 흐름
+                      </button>
+                      <button
+                        role="tab"
+                        aria-selected={inspectorTabShown === "wiki"}
+                        className={`inspector-tab ${inspectorTabShown === "wiki" ? "active" : ""}`}
+                        onClick={() => setInspectorTab("wiki")}
+                        title="문법마다 느낌 설명과 예문 5개까지"
+                      >
+                        <BookOpen size={12} /> 문법 위키
+                      </button>
+                      <span className="inspector-tab-spacer" />
+                      <button
+                        className="inspector-tab-close"
+                        title="패널 닫기"
+                        aria-label="오른쪽 패널 닫기"
+                        onClick={() => setInspectorOpen(false)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </nav>
+
+                    {inspectorTabShown === "flow" && activeTab ? (
+                      <FlowInspector
+                        fileName={activeTab.name}
+                        content={activeTab.content}
+                        cursorLine={cursor.line}
+                        onJump={jumpToLine}
+                      />
+                    ) : (
+                      <WikiPanel onInsert={activeTab ? insertFromWiki : undefined} onStatus={setStatus} target={projectWikiTarget} />
+                    )}
                   </div>
-                ))
-              )}
-            </div>
-          )}
-        </section>
+                )}
+              </div>
 
-        <footer className="statusbar">
-          <span>{status}</span>
-          <span>
-            Ln {lineCount} · Err {diagnosticsCount.error} · Warn {diagnosticsCount.warning}
-          </span>
-          <span>
-            MC {environment.minecraftVersion} · Skript {environment.skriptVersion}
-          </span>
-        </footer>
-      </section>
-    </main>
+              <DiagnosticBar
+                diagnostics={diagnostics}
+                versions={
+                  environment
+                    ? { minecraftVersion: environment.minecraftVersion, skriptVersion: environment.skriptVersion }
+                    : null
+                }
+                onJump={jumpToLine}
+                onAddAddon={handleQuickAddAddon}
+                onOpenAddons={() => {
+                  setFocusAddonId(null);
+                  setAddonsOpen(true);
+                }}
+              />
+
+              <footer className="statusbar">
+                <button
+                  className={`status-item status-save ${hasDirtyTabs ? "dirty" : "saved"}`}
+                  onClick={() => void saveTab()}
+                  disabled={!activeTab}
+                  title={hasDirtyTabs ? "저장하지 않은 변경이 있습니다 — 눌러서 저장 (Ctrl/Cmd+S)" : "모든 파일이 저장되었습니다"}
+                >
+                  {hasDirtyTabs ? <Pencil size={11} /> : <Check size={11} />}
+                  {hasDirtyTabs ? "수정됨 · 저장" : "저장됨"}
+                </button>
+                <span className="status-message">{status}</span>
+                <span className="status-spacer" />
+                <span className="status-item">
+                  Ln {cursor.line}, Col {cursor.column}
+                </span>
+                <span className="status-item">{lineCount}줄</span>
+                <span className={`status-item ${counts.errors > 0 ? "has-error" : ""}`}>
+                  오류 {counts.errors} · 경고 {counts.warnings} · 팁 {counts.tips}
+                </span>
+                <button
+                  className="status-item status-link"
+                  onClick={() => {
+                    setFocusAddonId(null);
+                    setAddonsOpen(true);
+                  }}
+                  title="확장(애드온) 관리"
+                >
+                  MC {environment?.minecraftVersion} · Skript {environment?.skriptVersion} · 애드온{" "}
+                  {(environment?.addons.length ?? 0) +
+                    (environment?.customAddons ?? []).filter((entry) => entry.enabled !== false).length}
+                </button>
+                <button
+                  className="status-item status-link"
+                  onClick={() => setRconSettingsOpen(true)}
+                  title="RCON 리로드 설정 · 서버 콘솔에 sk reload 를 보냅니다"
+                >
+                  🔄 RCON {rconEndpointLabel(rconConfig)}
+                </button>
+                <button className="status-item status-link" onClick={() => openSettings("library")} title="공용 마크 리소스 라이브러리">
+                  공용 리소스 라이브러리
+                </button>
+                <span className="status-item status-theme" title="현재 테마">
+                  {theme.name}
+                </span>
+                <button
+                  className="status-item status-link"
+                  onClick={toggleWikiPanel}
+                  title="문법 위키 — event · effect · condition · expression · structure"
+                >
+                  📖 문법 위키
+                </button>
+                <button
+                  className="status-item status-link"
+                  onClick={() => setHelpOpen(true)}
+                  title="도움말 — 시작 가이드 · 진단 색 · 단축키"
+                >
+                  도움말
+                </button>
+              </footer>
+            </main>
+          </div>
+        </div>
+      )}
+
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsSection(null);
+        }}
+        settings={editorSettings}
+        onSettingsChange={setEditorSettings}
+        shortcuts={shortcuts}
+        onShortcutsChange={setShortcuts}
+        onStatus={setStatus}
+        minecraftVersion={environment?.minecraftVersion ?? null}
+        focusSection={settingsSection}
+        appVersion={appVersion}
+        updateState={updateStatus.state}
+        onCheckUpdates={() => void checkUpdates()}
+      />
+
+      <HelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        appVersion={appVersion}
+        bindings={shortcuts}
+        versions={environment ? { minecraftVersion: environment.minecraftVersion, skriptVersion: environment.skriptVersion } : null}
+        onOpenTutorial={() => {
+          setHelpOpen(false);
+          setTutorialOpen(true);
+        }}
+        onOpenSettings={() => {
+          setHelpOpen(false);
+          openSettings(null);
+        }}
+      />
+
+      <TutorialView
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        theme={theme}
+        settings={editorSettings}
+        onStatus={setStatus}
+      />
+
+      <WikiDialog
+        open={wikiOpen}
+        onClose={() => setWikiOpen(false)}
+        onInsert={activeTab ? insertFromWiki : undefined}
+        onStatus={setStatus}
+        target={projectWikiTarget ?? launcherWikiTarget ?? defaultWikiTarget}
+      />
+
+      <ToolPalette
+        open={toolsOpen}
+        onClose={() => setToolsOpen(false)}
+        onStatus={setStatus}
+        onInsert={(code, label) => {
+          const inserted = insertSnippet(code);
+          setStatus(
+            inserted
+              ? `${label} 코드를 커서 위치에 넣었습니다.`
+              : "에디터에 코드를 넣지 못했습니다. 파일을 연 뒤 다시 시도해 주세요."
+          );
+        }}
+      />
+
+      <UpdateBanner
+        status={updateStatus}
+        version={appVersion}
+        onCheck={() => void checkUpdates()}
+        onDownload={() => void downloadUpdate()}
+        onInstall={() => void installUpdate()}
+      />
+
+      <NewProjectDialog
+        open={newProjectOpen}
+        canPickLocation={canPickLocation}
+        defaultName="새 프로젝트"
+        onClose={() => setNewProjectOpen(false)}
+        onPickLocation={async () => {
+          const api = window.skriptApi;
+          if (!api || typeof api.pickProjectLocation !== "function") {
+            throw new Error(
+              "이 빌드에는 폴더 선택 기능이 없습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요."
+            );
+          }
+          return api.pickProjectLocation();
+        }}
+        onCreate={handleCreateProject}
+      />
+
+      {environment && (
+        <AddonManager
+          open={addonsOpen}
+          environment={environment}
+          configPathLabel={configPathLabel}
+          focusAddonId={focusAddonId}
+          workspace={workspace}
+          onClose={() => {
+            setAddonsOpen(false);
+            setFocusAddonId(null);
+          }}
+          onChange={(next) => void persistEnvironment(next, "확장 구성을 바꿨습니다.")}
+        />
+      )}
+
+      <RconSettingsDialog
+        open={rconSettingsOpen}
+        config={rconConfig}
+        workspace={workspace}
+        onClose={() => setRconSettingsOpen(false)}
+        onConfigChange={(next) => void persistRconConfig(next)}
+        onStatus={setStatus}
+      />
+
+      {pendingRestore && (
+        <div className="modal-backdrop">
+          <div className="confirm-dialog draft-restore-dialog" role="dialog" aria-label="저장하지 않은 작업 복구">
+            <h3>저장하지 않은 작업이 있습니다</h3>
+            <p>
+              <strong>{pendingRestore.name}</strong> 파일에 저장하지 않고 닫았던 편집 내용이 남아 있습니다. 어느 상태로 열까요?
+            </p>
+            <div className="draft-restore-info">
+              <span className="draft-chip">임시 저장 · {draftAgeLabel(pendingRestore.draft.updatedAt)}</span>
+              <span className="draft-diff">
+                저장된 파일 {countLinesOf(pendingRestore.diskContent)}줄 → 마지막 작성 {countLinesOf(pendingRestore.draft.content)}줄
+              </span>
+            </div>
+            <div className="dialog-actions">
+              <button className="ghost-btn" onClick={discardPendingDraft}>
+                저장된 위치로 돌아오기
+              </button>
+              <button className="primary-btn" onClick={restorePendingDraft}>
+                가장 마지막 작성으로 돌아오기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingClose && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setPendingClose(null);
+            }
+          }}
+        >
+          <div className="confirm-dialog" role="dialog" aria-label="저장하지 않은 변경">
+            <h3>저장하지 않은 변경</h3>
+            <p>
+              <strong>{pendingClose.name}</strong> 파일에 저장하지 않은 변경이 있습니다.
+            </p>
+            <div className="dialog-actions">
+              <button className="ghost-btn" onClick={() => setPendingClose(null)}>
+                취소
+              </button>
+              <button
+                className="ghost-btn danger"
+                onClick={() => {
+                  closeTab(pendingClose.path);
+                  setPendingClose(null);
+                }}
+              >
+                저장 안 함
+              </button>
+              <button className="primary-btn" onClick={() => void saveAndClose()}>
+                저장 후 닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingHome && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setPendingHome(false);
+            }
+          }}
+        >
+          <div className="confirm-dialog" role="dialog" aria-label="시작 화면으로 이동">
+            <h3>시작 화면으로 이동</h3>
+            <p>저장하지 않은 파일이 있습니다. 홈으로 돌아가기 전에 저장할까요?</p>
+            <div className="dialog-actions">
+              <button className="ghost-btn" onClick={() => setPendingHome(false)}>
+                취소
+              </button>
+              <button
+                className="ghost-btn danger"
+                onClick={() => {
+                  setPendingHome(false);
+                  goHome();
+                }}
+              >
+                저장 안 함
+              </button>
+              <button className="primary-btn" onClick={() => void saveAllAndGoHome()}>
+                모두 저장 후 이동
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
