@@ -1,6 +1,6 @@
 {
   "name": "skript-tool",
-  "version": "2.13.0",
+  "version": "2.13.1",
   "private": true,
   "author": "RaahooWorld",
   "description": "A minimal, hand-coding-first Skript editor for Minecraft with a learning flow inspector.",
@@ -18,6 +18,8 @@
     "preview": "vite preview --host 127.0.0.1",
     "electron": "node scripts/start-electron.mjs",
     "dist": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win nsis",
+    "dist:win": "npm run dist && node scripts/print-installer.mjs",
+    "install-exe": "npm run dist:win",
     "release": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win nsis --publish always"
   },
   "dependencies": {

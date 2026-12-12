@@ -39,12 +39,12 @@ export type GuideInput = {
  * 검사 문구보다 먼저 손이 가는 안내가 필요해서 스텝별로 둡니다.
  */
 const STEP_OPENERS: Record<string, { title: string; hint: string }> = {
-  "1-1": { title: "에디터에 `on join:` 을 입력하세요", hint: "on join:" },
-  "1-2": { title: "`on join:` 블록 안에 `send` 를 넣으세요", hint: 'send "&a환영합니다" to player' },
-  "2-1": { title: "`command /상점:` 을 입력하세요", hint: "command /상점:" },
-  "2-2": { title: "`trigger:` 아래에서 인벤토리를 여세요", hint: 'open chest inventory with 3 rows named "상점" to player' },
+  "1-1": { title: "오른쪽 에디터에 `on join:` 을 입력하세요", hint: "on join:" },
+  "1-2": { title: "`on join:` 블록 안(두 칸 들여쓰기)에 `send` 를 넣으세요", hint: 'send "&a환영합니다" to player' },
+  "2-1": { title: "`command /상점:` 을 입력하고 그 아래에 `trigger:` 를 넣으세요", hint: "command /상점:" },
+  "2-2": { title: "`trigger:` 아래(네 칸 들여쓰기)에서 인벤토리를 여세요", hint: 'open chest inventory with 3 rows named "상점" to player' },
   "2-3": { title: "`on inventory click:` 이벤트를 추가하세요", hint: "on inventory click:" },
-  "2-4": { title: "조건을 `else if` 로 이어 보세요", hint: "else if slot is ...:" },
+  "2-4": { title: "조건을 `else if` 로 이어 보세요", hint: "else if event-slot is 1:" },
   "3-1": { title: "보상을 주는 명령어를 만드세요", hint: "command /보상:" },
   "3-2": { title: "쿨다운 변수를 만들고 시간을 비교하세요", hint: "set {_now} to now" }
 };
@@ -55,7 +55,7 @@ export function guideForStep(input: GuideInput): TutorialGuide {
       anchor: "next",
       arrow: "up",
       title: "모든 검사를 통과했습니다",
-      message: "아래 '다음 스텝' 버튼을 눌러 이어서 진행하세요.",
+      message: "오른쪽 아래 '다음 스텝' 버튼을 눌러 이어서 진행하세요.",
       hint: "다음 스텝"
     };
   }
@@ -65,7 +65,7 @@ export function guideForStep(input: GuideInput): TutorialGuide {
       anchor: "editor",
       arrow: "left",
       title: "이미 통과한 스텝입니다",
-      message: "코드를 바꿔 다시 확인해 보거나, 위 스텝 목록에서 다음 스텝을 고르세요.",
+      message: "코드를 고쳐 다시 확인해 보거나, 위 스텝 목록에서 다른 스텝을 고르세요.",
       hint: undefined
     };
   }

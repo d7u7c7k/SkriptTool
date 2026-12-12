@@ -125,14 +125,17 @@ function variableDocumentation(variable: VariableSymbol): string {
   if (variable.scope === "local") {
     return [
       `**{${variable.name}}** · 지역 변수`,
-      "이 트리거(또는 함수) 안에서만 사는 값입니다. 트리거가 끝나면 사라지고, 같은 이름을 다른 트리거에서 써도 서로 영향을 주지 않아 초보자에게 안전합니다.",
+      variable.isList
+        ? "이 트리거 안에서만 사는 목록 변수입니다. `::` 뒤 키로 값을 나눕니다."
+        : "이 트리거 안에서만 사는 값입니다. 트리거가 끝나면 사라집니다.",
       where
     ].join("\n\n");
   }
-  const listNote = variable.isList ? "\n\n`::` 뒤의 키로 여러 값을 한 이름에 담는 목록 변수입니다." : "";
   return [
     `**{${variable.name}}** · 전역 변수`,
-    `모든 트리거가 함께 쓰고 variables.csv 에 저장되어 서버를 재시작해도 남습니다. 이 트리거 안에서만 쓸 값이라면 \`{_${variable.base}}\` 처럼 지역 변수를 쓰세요.${listNote}`,
+    variable.isList
+      ? "모든 트리거가 함께 쓰는 목록 변수입니다. 서버를 다시 켜도 남습니다."
+      : "모든 트리거가 함께 쓰고, 서버를 다시 켜도 남습니다.",
     where
   ].join("\n\n");
 }
@@ -183,7 +186,7 @@ function snippetDocumentation(resolved: ResolvedSnippet): string {
   }
   parts.push(["```skript", placeholderPlain(variant.insert), "```"].join("\n"));
   if (addon) {
-    parts.push(`이 문법은 **${addon.name}** 확장이 프로젝트에 추가되어 있을 때만 동작합니다.`);
+    parts.push(`**${addon.name}** 확장을 프로젝트에 추가해야 동작합니다.`);
   }
   return parts.join("\n\n");
 }
@@ -273,7 +276,7 @@ function customAddonCandidates(
       const others = entry.syntaxes.filter((item) => item !== syntax).slice(0, 5);
       const documentation = [
         `**${entry.name}** 커스텀 애드온의 지원 구문입니다.`,
-        "이 애드온을 프로젝트에 추가해 두었기 때문에 자동완성에 나옵니다. 실제 서버에서는 이 애드온의 `.jar`가 설치되어 있어야 동작합니다.",
+        "서버에도 이 애드온의 `.jar`가 설치되어 있어야 동작합니다.",
         ["```skript", snippet.label, "```"].join("\n"),
         others.length > 0 ? `같은 애드온의 다른 구문\n${others.map((item) => `- \`${item}\``).join("\n")}` : ""
       ]
@@ -347,24 +350,23 @@ function templateCandidates(options: BraceInsertOptions, includeGlobal: boolean)
     {
       label: "{_지역변수}",
       kind: "variable",
-      detail: "지역 변수 — 이 트리거가 끝나면 사라집니다",
-      documentation:
-        "**{_이름}**\n\n이 트리거/함수 안에서만 쓰는 값입니다. 같은 이름을 다른 트리거에서 써도 서로 영향을 주지 않아 초보자에게 안전합니다.",
+      detail: "지역 변수 · 이 트리거 안에서만",
+      documentation: "**{_이름}**\n\n이 트리거/함수 안에서만 쓰는 값입니다. 이름이 겹쳐도 서로 영향이 없습니다.",
       insertText: options.autoClosed ? "_${1:이름}" : "{_${1:이름\\}}",
       isSnippet: true,
       replaceFromColumn: options.replaceFromColumn,
-      filterText: "_",
+      filterText: "{_지역변수} _",
       sortText: "0zz-지역"
     },
     {
       label: "{@옵션}",
       kind: "option",
       detail: "options 블록의 값",
-      documentation: "**{@이름}**\n\n파일 위 `options:` 블록에서 정한 값을 그대로 가져옵니다.",
+      documentation: "**{@이름}**\n\n파일 위 `options:` 블록에서 정한 값을 가져옵니다.",
       insertText: options.autoClosed ? "@${1:이름}" : "{@${1:이름\\}}",
       isSnippet: true,
       replaceFromColumn: options.replaceFromColumn,
-      filterText: "@",
+      filterText: "{@옵션} @",
       sortText: "1zz-옵션"
     }
   ];
@@ -372,13 +374,12 @@ function templateCandidates(options: BraceInsertOptions, includeGlobal: boolean)
     candidates.splice(1, 0, {
       label: "{전역변수}",
       kind: "global",
-      detail: "전역 변수 — 서버 재시작 후에도 유지",
-      documentation:
-        "**{이름}**\n\n모든 트리거가 공유하고 variables.csv 에 저장됩니다. 꼭 오래 남겨야 할 값에만 쓰세요.",
+      detail: "전역 변수 · 서버를 다시 켜도 유지",
+      documentation: "**{이름}**\n\n모든 트리거가 함께 쓰고 variables.csv 에 저장됩니다.",
       insertText: options.autoClosed ? "${1:이름}" : "{${1:이름\\}}",
       isSnippet: true,
       replaceFromColumn: options.replaceFromColumn,
-      filterText: "이름",
+      filterText: "{전역변수} 이름",
       sortText: "1zz-전역"
     });
   }
@@ -402,6 +403,10 @@ function variableCandidates(
 
   if (mode === "variable") {
     for (const variable of [...symbols.localVariables, ...symbols.globalVariables]) {
+      // 지금 치고 있는 글자 하나만 보고 잡힌 변수(예: `{_wel` 의 `{_wel}`)는 후보로 넣지 않습니다.
+      if (variable.line === input.line && !variable.written) {
+        continue;
+      }
       const isLocal = variable.scope === "local";
       const insertText = variable.isList
         ? autoClosed
@@ -410,15 +415,17 @@ function variableCandidates(
         : autoClosed
           ? variable.name
           : `{${variable.name}}`;
+      const label = `{${variable.base}${variable.isList ? "::*" : ""}}`;
       candidates.push({
-        label: `{${variable.base}${variable.isList ? "::*" : ""}}`,
+        label,
         kind: isLocal ? "variable" : "global",
         detail: `${isLocal ? "지역 변수 · 현재 트리거" : "전역 변수"} · ${variable.file} ${variable.line}행`,
         documentation: variableDocumentation(variable),
         insertText,
         isSnippet: variable.isList,
         replaceFromColumn: options.replaceFromColumn,
-        filterText: variable.base,
+        // `{`·`{_` 를 친 상태에서는 바꿀 범위가 `{` 부터라 label 과 함께 걸러야 목록이 남습니다.
+        filterText: `${label} ${variable.name} ${variable.base}`,
         sortText: `${isLocal ? "0" : "1"}${variable.base.toLowerCase()}`
       });
     }
@@ -431,13 +438,13 @@ function variableCandidates(
       detail: `옵션 · 값: ${option.value || "(빈 값)"} · ${option.file} ${option.line}행`,
       documentation: [
         `**{@${option.key}}** · options 옵션`,
-        "파일 위 `options:` 블록에서 정한 값을 그대로 가져옵니다. 값을 바꾸려면 options 블록 한 곳만 고치면 됩니다.",
-        `값: \`${option.value || "(빈 값)"}\`\n\n정의된 곳: \`${option.file} ${option.line}행\``
+        `값: \`${option.value || "(빈 값)"}\``,
+        `정의된 곳: \`${option.file} ${option.line}행\``
       ].join("\n\n"),
       insertText: autoClosed ? `@${option.key}` : `{@${option.key}}`,
       isSnippet: false,
       replaceFromColumn: options.replaceFromColumn,
-      filterText: option.key,
+      filterText: `{@${option.key}} ${option.key}`,
       sortText: `1${option.key.toLowerCase()}`
     });
   }
@@ -493,7 +500,7 @@ export function buildCompletionCandidates(input: CompletionInput): CompletionCan
         label: `/${command.name}`,
         kind: "command",
         detail: `이 워크스페이스의 명령어 · ${command.file} ${command.line}행`,
-        documentation: `**/${command.name}**\n\n이 워크스페이스에서 정의한 명령어입니다. 같은 이름을 두 번 정의하면 서버는 마지막 정의만 남기니 주의하세요.\n\n정의된 곳: \`${command.file} ${command.line}행\``,
+        documentation: `**/${command.name}** · 이 워크스페이스의 명령어\n\n정의된 곳: \`${command.file} ${command.line}행\``,
         insertText: command.name,
         isSnippet: false,
         replaceFromColumn: input.wordStartColumn,

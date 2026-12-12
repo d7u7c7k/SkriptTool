@@ -292,7 +292,7 @@ export const addonEntries: WikiEntry[] = [
       }
     ],
     keywords: ["조합법", "recipe", "shaped", "skbee", "커스텀 제작"],
-    versionNote: "예전 표기 `register new shaped recipe for <아이템> using ... with id \"...\"`도 동작하지만, 최신 SkBee는 이 구역(section) 표기를 권합니다. 리로드하면 조합법이 겹칠 수 있으니 `unregister recipe`로 먼저 지우세요."
+    versionNote: "최신 SkBee는 이 구역(section) 표기를 권합니다. 리로드 전에 `unregister recipe`로 지우면 조합법이 겹치지 않습니다."
   },
   {
     id: "skbee-virtual-inventory",
@@ -484,7 +484,7 @@ export const addonEntries: WikiEntry[] = [
       }
     ],
     keywords: ["format slot", "skquery", "구형", "gui", "칸"],
-    versionNote: "오래된 방식입니다. 새 프로젝트라면 `skript-gui`의 `create a gui:`를 쓰세요. SkQuery 4.4.0은 Skript 2.17.1로 빌드되어 아주 오래된 Skript에서는 문법이 등록되지 않을 수 있습니다."
+    versionNote: "오래된 방식입니다. 새 프로젝트라면 `skript-gui`의 `create a gui:`를 쓰세요. SkQuery 4.4.0은 아주 오래된 Skript에서 문법이 등록되지 않을 수 있습니다."
   },
   {
     id: "skquery-virtual-chest",

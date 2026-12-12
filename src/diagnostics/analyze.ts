@@ -280,9 +280,9 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
         } else if (frame.childIndent && frame.childIndent !== char && indent > frame.indent) {
           add(line, "error", "syntax", `\`${code}\` — ${frame.line}행 블록 안에서 탭과 스페이스 들여쓰기가 섞였습니다.`, {
             lineText: code,
-            tip: `${frame.line}행 블록의 첫 줄은 ${frame.childIndent === "tab" ? "탭" : "스페이스"}으로 들여썼는데 이 줄은 ${
+            tip: `${frame.line}행은 ${frame.childIndent === "tab" ? "탭" : "스페이스"}, 이 줄은 ${
               char === "tab" ? "탭" : "스페이스"
-            }입니다. Skript는 들여쓰기 칸 수로 블록 범위를 정하므로, 한 블록 안을 같은 문자로 통일하세요.`,
+            }입니다. 한 블록 안은 같은 문자로 통일하세요.`,
             example: "on join:\n  send \"안녕\" to player   # 2칸 스페이스로 통일"
           });
         }
@@ -321,7 +321,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
         // 바로 위 줄의 콜론 누락이 원인이므로 같은 실수를 두 번 알리지 않습니다.
         add(line, "tip", "syntax", `${pendingColonIssue.line}행 \`${pendingColonIssue.text}\` 의 콜론(:)을 먼저 고치세요.`, {
           lineText: code,
-          tip: `이 줄이 들여쓰기 오류로 보이는 건 ${pendingColonIssue.line}행에 콜론이 없어 블록이 열리지 않았기 때문입니다. 윗줄 끝에 \`:\` 을 붙이면 이 줄은 그 블록 안 코드가 됩니다.`,
+          tip: `${pendingColonIssue.line}행 끝에 \`:\` 을 붙이면 이 줄은 그 블록 안 코드가 됩니다.`,
           example: `${pendingColonIssue.text}:\n  ${code}`
         });
       } else {
@@ -505,7 +505,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
         const availability = getAddonAvailability(addon, environment.minecraftVersion, environment.skriptVersion);
         if (availability.compatible) {
           add(line, "warning", "addon", `\`${hit.sample}\` 문법은 ${addon.name} 애드온이 필요합니다.`, {
-            tip: `${addon.description} 확장(애드온) 관리에서 ${addon.name}를 추가하면 이 경고가 사라지고 자동완성에도 나타납니다.${hit.documentation ? `\n${hit.documentation}` : ""}`,
+            tip: `확장(애드온) 관리에서 ${addon.name}를 추가하면 자동완성에도 나옵니다.${hit.documentation ? `\n${hit.documentation}` : ""}`,
             addonId,
             addonName: addon.name,
             fix: { kind: "add-addon", addonId, addonName: addon.name, label: `${addon.name} 추가` }
@@ -517,7 +517,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
             "addon",
             `\`${hit.sample}\` 문법은 ${addon.name} 애드온이 필요하지만, 지금 버전 조합과 호환되지 않습니다.`,
             {
-              tip: `${addon.name}: ${availability.reasons.join(" · ")}. MC/Skript 버전을 바꾸면 추가할 수 있습니다.${hit.documentation ? `\n${hit.documentation}` : ""}`,
+              tip: `지금 프로젝트(MC ${environment.minecraftVersion} · Skript ${environment.skriptVersion})와는 호환되지 않습니다. ${availability.reasons.join(" · ")}.${hit.documentation ? `\n${hit.documentation}` : ""}`,
               addonId,
               addonName: addon.name
             }
@@ -541,7 +541,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
         }
         add(line, "warning", "addon", `\`${matched}\` 문법은 커스텀 애드온 ${custom.name}의 구문입니다.`, {
           lineText: code,
-          tip: `확장(애드온) 관리에서 ${custom.name}을(를) 켜면 이 경고가 사라지고 자동완성에도 나옵니다. 실제 서버에는 이 애드온의 .jar가 설치되어 있어야 동작합니다.`
+          tip: `확장(애드온) 관리에서 ${custom.name}을(를) 켜면 경고가 사라집니다. 서버에는 .jar도 설치되어 있어야 동작합니다.`
         });
       }
     }
@@ -582,7 +582,7 @@ export function analyzeDiagnostics(content: string, context: DiagnosticContext =
 
   if (tabIndentLine !== null && spaceIndentLine !== null) {
     add(tabIndentLine, "warning", "style", `탭(${tabIndentLine}행)과 스페이스(${spaceIndentLine}행) 들여쓰기가 파일 안에 섞여 있습니다.`, {
-      tip: `${tabIndentLine}행은 탭, ${spaceIndentLine}행은 스페이스로 들여썼습니다. 같은 깊이인데 탭은 4칸으로 계산되어 블록 범위가 어긋날 수 있습니다. 편집기 설정의 들여쓰기(2칸 스페이스)로 전체를 다시 맞추세요.`,
+      tip: `${tabIndentLine}행은 탭, ${spaceIndentLine}행은 스페이스입니다. 2칸 스페이스로 통일하세요.`,
       example: "on join:\n  send \"안녕\" to player   # 2칸 스페이스"
     });
   }

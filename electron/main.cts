@@ -58,6 +58,29 @@ type UpdateStateDto = {
 let lastUpdateStatus: UpdateStateDto = { state: "idle" };
 let updaterReady = false;
 
+/**
+ * GitHub Releases 가 아직 하나도 없을 때 electron-updater 가 내는 오류인지 판별합니다.
+ * 첫 릴리스 전에는 이 오류가 정상 상태이므로 빨간 오류 경고 대신 "최신 상태"로 알려 줍니다.
+ * (예: "No published versions on GitHub", "Cannot parse releases feed", 404)
+ */
+function isMissingReleaseError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    /no published versions/i.test(message) ||
+    /cannot parse releases feed/i.test(message) ||
+    (/\b404\b/.test(message) && /release|github|latest\.yml|feed/i.test(message))
+  );
+}
+
+/** 첫 릴리스 전에 보여 줄 상태. 오류가 아니라 "지금 버전을 쓰면 된다"는 안내립니다. */
+function noReleaseStatus(): UpdateStateDto {
+  return {
+    state: "not-available",
+    version: app.getVersion(),
+    message: "아직 GitHub 릴리스가 없습니다. 지금 설치된 버전을 쓰고 있어요."
+  };
+}
+
 function sendUpdateStatus(next: UpdateStateDto) {
   lastUpdateStatus = next;
   for (const window of BrowserWindow.getAllWindows()) {
@@ -96,6 +119,11 @@ function configureUpdater() {
     sendUpdateStatus({ state: "downloaded", version: info.version, message: "재시작하면 설치됩니다." });
   });
   autoUpdater.on("error", (error: Error) => {
+    // 첫 릴리스 전에는 흔히 나는 오류이므로 경고창을 띄우지 않습니다.
+    if (isMissingReleaseError(error)) {
+      sendUpdateStatus(noReleaseStatus());
+      return;
+    }
     sendUpdateStatus({ state: "error", message: error?.message ?? "업데이트 중 오류가 발생했습니다." });
   });
 }
@@ -110,6 +138,11 @@ ipcMain.handle("update:check", async (): Promise<UpdateStateDto> => {
   try {
     await autoUpdater.checkForUpdates();
   } catch (error) {
+    if (isMissingReleaseError(error)) {
+      const status = noReleaseStatus();
+      sendUpdateStatus(status);
+      return status;
+    }
     return {
       state: "error",
       message: error instanceof Error ? error.message : "업데이트 확인에 실패했습니다."

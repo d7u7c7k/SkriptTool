@@ -192,6 +192,17 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 
 검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **849/849 통과** (위키 확장·호환 판정·애드온 문법·렌더 스모크 회귀 검사 59개 + skript-yaml 표기 회귀 검사 4개 추가).
 
+## v2.13.1 — 자동완성 목록 · 튜토리얼 문구 · 설명 축약 · 설치 파일 안내
+
+1. **타자 칠 때 자동완성 목록이 뜨지 않던 문제 수정 (최우선)** — 원인은 Monaco 를 `editor.api` 만 불러온 것이었습니다. 편집 기능 묶음(`editor.all`)이 빠져 있어 자동완성 **목록을 띄우는 컨트롤러(SuggestController)와 위젯 CSS·아이콘이 번들에 아예 없었습니다**(빌드 산출물에 `suggest-widget` 문자열 0개). `src/editor/monacoSetup.ts` 가 `editor.all.js` 를 함께 불러오도록 고쳐 `on `·`send `·`if ` 처럼 타자 칠 때 목록이 자동으로 뜨고, `Ctrl+Space` 로 직접 띄우기·설명 패널·Tab 자리 이동도 동작합니다.
+2. **변수 후보가 목록에서 사라지던 문제 수정** — 후보의 교체 범위가 `{` 부터 시작할 때 `filterText` 에 `{`·`_` 가 없어 Monaco 필터가 전부 걸러 냈습니다(`{`, `{_`, `{@`, `{@p` 에서 후보 0개). 변수·옵션·템플릿 후보의 `filterText` 를 실제 라벨(`{_welcome}`·`{@prefix}`)까지 포함하도록 고쳐, 변수 이름을 치는 도중에도 목록이 유지됩니다. 지금 치고 있는 이름 하나만 보고 잡힌 `{_wel}` 같은 자기 자신 후보도 제외했습니다.
+3. **튜토리얼·도움말 표기 오류 수정** — 튜토리얼 힌트의 `else if slot is ...` → `else if event-slot is ...`, 도움말의 `폴더 열기` → `프로젝트 열기`, `상단 리로드` → `탭 줄 오른쪽 리로드`, `상단 MC·Skript 버튼` → `상단 가운데 버전 버튼`, RCON 설정을 여는 위치(`🔄 RCON`) 안내, 시작 화면 단축키 `Ctrl+N 새 파일` → `새 프로젝트`·`Ctrl+E 확장` → `Ctrl+, 설정`. 튜토리얼 첫 화면에는 자동완성 받는 법(↑/↓ · Enter/Tab)과 검사→다음 스텝 흐름을 단계별로 적었습니다.
+4. **긴 설명 축약** — 튜토리얼 개념 설명 8스텝을 문단당 1~2문장(평균 114자 → 90자 이하)으로 줄이고, 자동완성 변수·옵션·함수 설명, 진단 고치는 법 문구, 위키 느낌 설명의 장황한 문장을 핵심만 남겼습니다.
+5. **설치 파일(.exe) 안내 강화** — `npm run dist:win`(= `install-exe`)을 추가해 빌드가 끝나면 **어떤 .exe 가 어디에 생겼는지 절대 경로·용량까지 출력**합니다(`scripts/print-installer.mjs`). README·도움말에도 "`npm run dist` 는 설치 파일을 만들고, 결과는 `release/SkriptTool-Setup-2.13.1.exe`" 를 명시했습니다. `artifactName` 규칙은 그대로라 자동 업데이트 `latest.yml` 과 호환됩니다.
+6. **`No published versions on GitHub` 경고 제거** — 아직 GitHub Releases 가 없을 때 electron-updater 가 내는 오류(`No published versions on GitHub`, `Cannot parse releases feed`, 404)를 첫 릴리스 전의 정상 상태로 판별해, 오른쪽 위 빨간 오류 배너 대신 조용한 `not-available` 상태로 처리합니다. 사용자가 직접 "업데이트 확인"을 누른 경우에만 "지금이 최신 상태예요" 안내가 한 번 뜹니다.
+
+검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` 전부 통과.
+
 ## 실행
 
 ```bash
@@ -218,13 +229,17 @@ npm run verify:completion
 프로젝트 버전/애드온에 따른 후보 필터링, 버전별 표기 선택, 파일·트리거 문맥 추출, 스니펫 탭스톱을 Monaco 없이 확인합니다.
 `dist-electron`의 RCON·서버 폴더 모듈도 함께 검사하므로, 이 명령은 먼저 `npm run build:electron`을 실행합니다.
 
-## Windows 설치 파일
+## Windows 설치 파일 (install.exe)
 
 ```bash
-npm run dist
+npm run dist:win
 ```
 
-완성된 설치 파일은 `release/` 폴더에 생성됩니다.
+- `dist:win` 은 `build` → `electron-builder --win nsis` → **설치 파일 위치 출력** 순서로 실행됩니다. (`install-exe` 도 같은 명령입니다.)
+- 결과물: **`release/SkriptTool-Setup-<버전>.exe`** (예: `release/SkriptTool-Setup-2.13.1.exe`)
+- 이 `.exe` 를 더블클릭하면 설치되고, 시작 메뉴·바탕화면에 `SkriptTool` 바로가기가 생깁니다.
+- `release/` 폴더는 `build.directories.output` 설정값이며, `latest.yml`·`.blockmap` 은 자동 업데이트용입니다. 파일 이름 규칙(`SkriptTool-Setup-<버전>.exe`)을 바꾸면 자동 업데이트가 깨지므로 그대로 두세요.
+- `npm run dist` 만 실행하면 빌드만 하고 끝납니다. 어디에 생겼는지 확인하려면 `release` 폴더를 열거나 `npm run dist:win` 을 쓰세요.
 
 ## 단축키
 
@@ -234,9 +249,10 @@ npm run dist
 | `Ctrl/Cmd + Alt + S` | 다른 이름으로 저장 (Ctrl/Cmd + Shift + S 는 `send` 코드 삽입 프리셋) |
 | `Ctrl/Cmd + O` | 프로젝트 열기 |
 | `Ctrl/Cmd + N` | 새 `.sk` 파일 (시작 화면에서는 새 프로젝트) |
-| `Ctrl/Cmd + E` | 확장(애드온) 관리 |
+| `Ctrl/Cmd + E` | 확장(애드온) 관리 (에디터 화면) |
 | `Ctrl/Cmd + B` | 사이드바 접기/펼치기 |
 | `Ctrl/Cmd + Shift + I` | 코드 흐름 패널 토글 |
+| `Ctrl + Space` | 자동완성 목록 직접 열기 (macOS도 Ctrl) |
 
 ## 구조
 
