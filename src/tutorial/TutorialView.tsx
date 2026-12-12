@@ -52,24 +52,36 @@ type Props = {
 
 /** 처음 켰을 때 보여 주는 '이 화면 쓰는 법' 안내 */
 const GUIDE_FLOW = [
-  { step: "1", title: "왼쪽에서 목표와 예문을 읽습니다", body: "지금 스텝에서 무엇을 만들지, 같은 문법을 어디에 쓰는지 먼저 확인하세요." },
-  { step: "2", title: "오른쪽 에디터에 직접 씁니다", body: "정답은 없습니다. 목표에 맞게 한 줄씩 직접 입력하세요. 자동 완성과 오류 표시는 그대로 동작합니다." },
-  { step: "3", title: "실시간 검사를 통과하면 다음 스텝이 열립니다", body: "왼쪽 검사 목록이 하나씩 초록색으로 바뀝니다. 모두 통과하면 '다음 스텝' 버튼이 나타납니다." }
+  {
+    step: "1",
+    title: "① 왼쪽 위 '이번 목표'를 읽습니다",
+    body: "이번 스텝에서 무엇을 만들지 먼저 확인하고, 바로 아래 참고 예문으로 문법 모양을 익히세요."
+  },
+  {
+    step: "2",
+    title: "② 오른쪽 에디터에 직접 씁니다",
+    body: "타자 치다 자동완성 목록이 뜨면 ↑/↓로 고르고 Enter(또는 Tab)를 누르면 들어갑니다."
+  },
+  {
+    step: "3",
+    title: "③ 왼쪽 아래 '실시간 검사'가 초록으로 바뀌면 통과",
+    body: "모든 검사가 초록이 되면 오른쪽 아래 '다음 스텝' 버튼이 나타납니다. 막혔을 때는 왼쪽 '힌트 보기'를 누르세요."
+  }
 ];
 
 const GUIDE_SYNTAX = [
   {
-    code: "on join:\ncommand /상점:",
+    code: "on join:",
     title: "이벤트·명령어는 이름 뒤에 콜론(:)",
-    note: "콜론이 없으면 블록이 열리지 않습니다."
+    note: "명령어도 같은 규칙입니다. 예: `command /상점:` — 콜론이 없으면 블록이 열리지 않습니다."
   },
   {
-    code: "on join:\n  send \"안녕\" to player",
+    code: 'on join:\n  send "안녕" to player',
     title: "블록 안은 스페이스 2칸 들여쓰기",
     note: "들여쓰기가 없으면 블록 밖 코드로 읽힙니다. 탭보다 스페이스가 안전합니다."
   },
   {
-    code: "send \"&a환영합니다, %player%님!\" to player",
+    code: 'send "&a환영합니다, %player%님!" to player',
     title: "글자는 큰따옴표, 값은 %로 감싸기",
     note: "문구는 \"\" 안에 쓰고, %player%처럼 %로 감싼 값은 그 순간의 값으로 바뀝니다."
   }
@@ -471,7 +483,7 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
                 ? "모든 검사 통과"
                 : `검사 ${validation.checks.filter((item) => item.ok).length}/${validation.checks.length}`}
             </span>
-            <span className="tutorial-editor-hint">왼쪽 목표·예문을 보고 오른쪽에 직접 입력하세요</span>
+            <span className="tutorial-editor-hint">왼쪽 목표·예문을 보고 오른쪽에 직접 입력하세요 (자동완성: Ctrl+Space)</span>
           </div>
           <div className="tutorial-editor" ref={editorBoxRef}>
             <SkriptEditor

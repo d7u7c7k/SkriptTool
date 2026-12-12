@@ -21,8 +21,28 @@ export function UpdateBanner({ status, version, onDownload, onInstall, onCheck }
   if (status.state === "idle" || status.state === "checking" || dismissed === key) {
     return null;
   }
-  if (status.state === "not-available" || status.state === "disabled") {
+  if (status.state === "disabled") {
     return null;
+  }
+  if (status.state === "not-available") {
+    // 저절로 뜨지 않고, 사용자가 "업데이트 확인"을 눌렀을 때만 조용히 알려 줍니다.
+    if (!status.notice) {
+      return null;
+    }
+    return (
+      <div className="update-banner info" role="status">
+        <span className="update-banner-icon">
+          <CheckCircle2 size={15} />
+        </span>
+        <div className="update-banner-body">
+          <strong>지금이 최신 상태예요 · v{version}</strong>
+          <p>{status.message ?? "설치된 버전을 그대로 쓰면 됩니다."}</p>
+        </div>
+        <button className="icon-btn" title="닫기" onClick={() => setDismissed(key)}>
+          <X size={13} />
+        </button>
+      </div>
+    );
   }
 
   if (status.state === "available") {

@@ -21,6 +21,8 @@ export type UpdateStatus = {
   percent?: number;
   message?: string;
   releaseDate?: string;
+  /** 사용자가 직접 "업데이트 확인"을 눌러 받은 결과인지 (조용한 상태도 한 번은 알려 줌) */
+  notice?: boolean;
 };
 
 const initialState: UpdateStatus = { state: "idle" };
@@ -30,6 +32,8 @@ export function useUpdater() {
   const [status, setStatus] = useState<UpdateStatus>(initialState);
   const [version, setVersion] = useState<string>(APP_VERSION);
   const mountedRef = useRef(true);
+  /** 방금 "업데이트 확인"을 직접 눌렀는지 — 결과가 조용한 상태여도 한 번은 알려 주려고 씁니다. */
+  const manualCheckRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -67,15 +71,20 @@ export function useUpdater() {
       return;
     }
     setStatus({ state: "checking", message: "새 버전을 확인하는 중…" });
+    manualCheckRef.current = true;
     try {
       const result = await api.check();
       if (mountedRef.current && result) {
-        setStatus(result);
+        const manual = manualCheckRef.current;
+        // 첫 릴리스 전(아직 GitHub 릴리스가 없음)은 오류가 아니라 "지금 버전 사용 중"으로 알려 줍니다.
+        setStatus(result.state === "not-available" && manual ? { ...result, notice: true } : result);
       }
     } catch (error) {
       if (mountedRef.current) {
         setStatus({ state: "error", message: error instanceof Error ? error.message : "업데이트 확인에 실패했습니다." });
       }
+    } finally {
+      manualCheckRef.current = false;
     }
   }, [api]);
 

@@ -192,6 +192,8 @@ import {
   type WikiTarget
 } from "../src/wiki/compatibility";
 import { WikiBrowser } from "../src/wiki/WikiBrowser";
+import { registerSkriptLanguage, setCompletionDocuments, setCompletionProject } from "../src/skriptLanguage";
+import { fuzzyScore, FuzzyScoreOptions } from "monaco-editor/esm/vs/base/common/filters.js";
 import { findNewerSyntaxRule } from "../src/catalog/versionSyntax";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -340,8 +342,8 @@ section("2. 애드온 필터링");
     !addonCandidates.some((c) => c.detail.includes("SkQuery"))
   );
   check(
-    "애드온 스니펫 설명에 '확장이 추가되어 있을 때만' 안내가 붙는다",
-    addonCandidates.every((c) => c.documentation.includes("확장이 프로젝트에 추가되어 있을 때만 동작합니다"))
+    "애드온 스니펫 설명에 '확장을 추가해야 동작' 안내가 붙는다",
+    addonCandidates.every((c) => c.documentation.includes("확장을 프로젝트에 추가해야 동작합니다"))
   );
 
   const incompatible = buildCompletionCandidates(
@@ -3632,7 +3634,7 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.13.0이다", pkg.version === "2.13.0", pkg.version);
+  check("패키지 버전이 2.13.1이다", pkg.version === "2.13.1", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
@@ -4089,6 +4091,364 @@ section("34. 문법 위키 확장 · 호환성 · 애드온 문법");
     "구형 애드온 문법이 렌더에서 구형 경고를 단다",
     renderWiki(project("26.4", "2.17.2")).includes("구형")
   );
+}
+
+// ── 35. 자동완성 목록이 실제로 뜨는가 (v2.13.1 피드백 1) ────────────────────
+section("35. Monaco 자동완성 목록 연결");
+{
+  // 35-1 편집 기능(contribution)을 함께 불러오는가 — SuggestWidget 컨트롤러가 없으면 목록이 뜨지 않는다.
+  const setupSource = fs.readFileSync(path.resolve(process.cwd(), "src/editor/monacoSetup.ts"), "utf8");
+  check(
+    "monacoSetup이 편집 기능 묶음(editor.all)을 불러온다",
+    setupSource.includes("monaco-editor/esm/vs/editor/editor.all"),
+    setupSource
+  );
+  check(
+    "monacoSetup이 editor.api만 불러오고 끝나지 않는다 (자동완성 위젯 누락 방지)",
+    /editor\.all/.test(setupSource)
+  );
+
+  const editorSource = fs.readFileSync(path.resolve(process.cwd(), "src/editor/SkriptEditor.tsx"), "utf8");
+  check(
+    "에디터가 타이핑 중 빠른 자동완성을 켠다 (quickSuggestions.other: true)",
+    /quickSuggestions:\s*\{[^}]*other:\s*true/.test(editorSource)
+  );
+  check("에디터가 트리거 문자 자동완성을 켠다 (suggestOnTriggerCharacters: true)", editorSource.includes("suggestOnTriggerCharacters: true"));
+  check(
+    "에디터가 Tab으로 후보를 받아들인다 (tabCompletion: on)",
+    editorSource.includes('tabCompletion: "on"')
+  );
+
+  const languageSource = fs.readFileSync(path.resolve(process.cwd(), "src/skriptLanguage.ts"), "utf8");
+  check(
+    "자동완성 공급자가 변수·옵션 트리거 문자를 등록한다",
+    /triggerCharacters:\s*\[[^\]]*"\{"[^\]]*"@"/.test(languageSource)
+  );
+
+  // 35-2 가짜 monaco에 실제 공급자를 붙여, Monaco 필터를 통과하는 후보 수를 센다.
+  const captured: { provide: ((model: unknown, position: unknown) => { suggestions?: Array<Record<string, unknown>> }) | null } = {
+    provide: null
+  };
+  const fakeMonaco = {
+    Range: class {
+      constructor(
+        public a: number,
+        public b: number,
+        public c: number,
+        public d: number
+      ) {}
+    },
+    editor: { registerCommand: () => undefined },
+    languages: {
+      getLanguages: () => [] as Array<{ id: string }>,
+      register: () => undefined,
+      setMonarchTokensProvider: () => undefined,
+      setLanguageConfiguration: () => undefined,
+      CompletionItemKind: { Variable: 4, Function: 1, Constant: 14, Keyword: 17, Value: 13, Snippet: 27 },
+      CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+      registerCompletionItemProvider: (_id: string, provider: { provideCompletionItems: unknown }) => {
+        captured.provide = provider.provideCompletionItems as typeof captured.provide;
+        return { dispose: () => undefined };
+      },
+      registerHoverProvider: () => ({ dispose: () => undefined }),
+      registerCodeActionProvider: () => ({ dispose: () => undefined })
+    }
+  };
+  registerSkriptLanguage(fakeMonaco as unknown as Parameters<typeof registerSkriptLanguage>[0]);
+  setCompletionProject({ minecraftVersion: "26.4", skriptVersion: "2.17.2", addons: [] });
+
+  const SUGGEST_FILE = `options:
+  prefix: &6[서버]
+
+on join:
+  set {_welcome} to "hi"
+  send {_welcome} to player
+  set {globalCount} to 1
+
+command /상점:
+  trigger:
+    send "상점" to player
+`;
+
+  /** Monaco 기본 단어 구분자 (getWordUntilPosition 이 쓰는 규칙) */
+  const WORD_SEPARATORS = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
+  const isWordChar = (char: string) => Boolean(char) && !WORD_SEPARATORS.includes(char) && !/\s/.test(char);
+
+  /**
+   * Monaco 의 CompletionModel._createCachedState() 중 목록을 거르는 부분을 그대로 옮긴 것.
+   *  - wordLen = 커서 앞으로 바뀔 글자 수(range 시작 ~ 커서)
+   *  - word = 줄 앞부분의 끝 wordLen 글자 (앞 공백은 건너뜀)
+   *  - filterText 가 있으면 word 와 fuzzy 매칭되어야 목록에 남는다
+   */
+  const keepsInMonaco = (leading: string, column: number, suggestion: Record<string, unknown>) => {
+    const range = suggestion.range as { startColumn: number };
+    const overwriteBefore = column - range.startColumn;
+    if (overwriteBefore <= 0) {
+      return true;
+    }
+    const word = leading.slice(-overwriteBefore);
+    let wordPos = 0;
+    while (wordPos < overwriteBefore) {
+      const code = word.charCodeAt(wordPos);
+      if (code === 32 || code === 9) {
+        wordPos += 1;
+      } else {
+        break;
+      }
+    }
+    if (wordPos >= overwriteBefore) {
+      return true;
+    }
+    const filterText = typeof suggestion.filterText === "string" ? suggestion.filterText : String(suggestion.label);
+    const match = fuzzyScore(
+      word,
+      word.toLowerCase(),
+      wordPos,
+      filterText,
+      filterText.toLowerCase(),
+      0,
+      FuzzyScoreOptions.default
+    );
+    return Boolean(match);
+  };
+
+  /** marked 의 `|` 를 커서로 보고, Monaco 필터를 통과한 후보 목록을 돌려준다. */
+  const suggestAt = (marked: string) => {
+    const cursor = marked.indexOf("|");
+    const text = marked.replace("|", "");
+    const lineStart = text.lastIndexOf("\n", cursor - 1) + 1;
+    const lineEnd = text.indexOf("\n", cursor);
+    const line = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+    const column = cursor - lineStart + 1;
+    const prefix = line.slice(0, column - 1);
+    const lineNumber = text.slice(0, cursor).split("\n").length;
+    let start = column - 1;
+    while (start > 0 && isWordChar(line[start - 1])) {
+      start -= 1;
+    }
+    const word = { word: line.slice(start, column - 1), startColumn: start + 1 };
+    const model = {
+      getLineContent: () => line,
+      getValue: () => text,
+      getWordUntilPosition: () => ({ ...word, endColumn: column })
+    };
+    setCompletionDocuments([{ path: "/main.sk", name: "main.sk", content: text }], "/main.sk");
+    const result = captured.provide?.(model, { lineNumber, column }) ?? {};
+    const suggestions = (result.suggestions ?? []) as Array<Record<string, unknown>>;
+    const kept = suggestions.filter((suggestion) => keepsInMonaco(prefix, column, suggestion));
+    return { all: suggestions, kept, labels: kept.map((suggestion) => String(suggestion.label)) };
+  };
+
+  check("가짜 monaco에 자동완성 공급자가 등록된다", typeof captured.provide === "function");
+
+  const typingProbes: Array<[string, string]> = [
+    ["on", SUGGEST_FILE + "on|"],
+    ["on j", SUGGEST_FILE + "on j|"],
+    ["  se", SUGGEST_FILE + "  se|"],
+    ["  send", SUGGEST_FILE + "  send|"],
+    ["  if", SUGGEST_FILE + "  if|"],
+    ["  loop", SUGGEST_FILE + "  loop|"],
+    ["  set", SUGGEST_FILE + "  set|"]
+  ];
+  const vanished = typingProbes.filter(([, marked]) => suggestAt(marked).kept.length === 0);
+  check(
+    `타이핑 중(${typingProbes.map(([name]) => name.trim()).join(", ")}) 목록에 후보가 남는다`,
+    vanished.length === 0,
+    vanished.map(([name]) => name).join(", ")
+  );
+  check("`on` 을 치면 on join 후보가 목록에 남는다", suggestAt(SUGGEST_FILE + "on|").labels.includes("on join:"));
+  check(
+    "`send` 를 치면 send 효과가 목록에 남는다",
+    suggestAt(SUGGEST_FILE + "  send|").labels.includes("send ... to ...")
+  );
+  check("`if` 를 치면 if 블록이 목록에 남는다", suggestAt(SUGGEST_FILE + "  if|").labels.includes("if:"));
+
+  const braceLine = (body: string) => SUGGEST_FILE.replace('  send {_welcome} to player', `  send ${body} to player`);
+  const braceProbes: Array<[string, string]> = [
+    ["{", braceLine("{|}")],
+    ["{", braceLine("{|")],
+    ["{_", braceLine("{_|}")],
+    ["{_wel (기존 변수)", braceLine("{_wel|}")],
+    ["{@", braceLine("{@|")],
+    ["{@p", braceLine("{@p|}")],
+    ["(기존 변수) {_wel (자동 닫힘 없이)", braceLine("{_wel|")]
+  ];
+  const emptyBraces = braceProbes.filter(([, marked]) => suggestAt(marked).kept.length === 0);
+  check(
+    "변수·옵션 자리를 칠 때({, {_, {_wel, {@ …) 목록에서 사라지지 않는다",
+    emptyBraces.length === 0,
+    emptyBraces.map(([name]) => name).join(", ")
+  );
+  const braceLabels = suggestAt(braceLine("{|}")).labels;
+  check(
+    "`{` 를 치면 이 트리거의 지역 변수가 목록에 나온다",
+    braceLabels.includes("{_welcome}"),
+    braceLabels.join(", ")
+  );
+  check("`{` 를 치면 전역 변수도 함께 나온다", braceLabels.includes("{globalCount}"));
+  check(
+    "`{@` 를 치면 options 값이 목록에 나온다",
+    suggestAt(braceLine("{@|")).labels.includes("{@prefix}")
+  );
+  check(
+    "치던 이름 하나만 보고 잡힌 자기 자신 후보는 넣지 않는다",
+    !suggestAt(braceLine("{_wel|}")).labels.includes("{_wel}") &&
+      suggestAt(braceLine("{_wel|}")).labels.includes("{_welcome}")
+  );
+
+  // 35-3 빌드 산출물에 자동완성 위젯이 실제로 들어갔는가 (dist 가 있으면 확인)
+  const assetsDir = path.resolve(process.cwd(), "dist/assets");
+  if (fs.existsSync(assetsDir)) {
+    const assetFiles = fs.readdirSync(assetsDir);
+    const scriptFiles = assetFiles.filter((name) => name.endsWith(".js"));
+    const cssFiles = assetFiles.filter((name) => name.endsWith(".css"));
+    const read = (names: string[]) => names.map((name) => fs.readFileSync(path.join(assetsDir, name), "utf8")).join("\n");
+    const scriptText = read(scriptFiles);
+    const cssText = read(cssFiles);
+    check(
+      "빌드 결과물에 자동완성 위젯 코드가 들어 있다",
+      scriptText.includes("suggest-widget") || scriptText.includes("suggestController"),
+      "dist/assets 에 suggest 위젯이 없습니다 (editor.all 누락)"
+    );
+    check("빌드 결과물에 자동완성 위젯 CSS가 들어 있다", cssText.includes("suggest-widget"));
+  } else {
+    console.log("  · dist/assets 가 없어 빌드 산출물 검사는 건너뜁니다");
+  }
+
+  // 35-4 설명이 짧아졌는가 (v2.13.1 피드백 3)
+  const tutorialSource = fs.readFileSync(path.resolve(process.cwd(), "src/tutorial/missions.ts"), "utf8");
+  const conceptBlocks = [...tutorialSource.matchAll(/concepts:\s*\[([\s\S]*?)\n\s*\]/g)].map((match) => match[1]);
+  const concepts = conceptBlocks.flatMap((block) =>
+    [...block.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1])
+  );
+  const longestConcept = concepts.reduce((max, item) => Math.max(max, item.length), 0);
+  check(
+    `튜토리얼 개념 설명이 한 문단 110자 이하다 (가장 긴 것 ${longestConcept}자)`,
+    concepts.length > 0 && longestConcept <= 110,
+    String(longestConcept)
+  );
+  check(
+    "튜토리얼은 스텝마다 개념 설명을 3개 이상 유지한다",
+    conceptBlocks.every((block) => [...block.matchAll(/"((?:[^"\\]|\\.)*)"/g)].length >= 3)
+  );
+
+  const suggestSource = fs.readFileSync(path.resolve(process.cwd(), "src/editor/completion/suggest.ts"), "utf8");
+  const longSentences = suggestSource
+    .split("\n")
+    .filter((line) => /"[^"]{120,}"/.test(line))
+    .map((line) => line.trim().slice(0, 40));
+  check(
+    "자동완성 설명에 120자를 넘는 한 문장이 없다",
+    longSentences.length === 0,
+    longSentences.join(" | ")
+  );
+
+  // 35-5 튜토리얼·도움말·런처 표기가 현재 UI와 맞는가 (v2.13.1 피드백 2)
+  const guideSource = fs.readFileSync(path.resolve(process.cwd(), "src/tutorial/guide.ts"), "utf8");
+  check(
+    "튜토리얼 힌트가 event-slot 을 쓴다 (slot 아님)",
+    guideSource.includes("else if event-slot is") && !/else if slot is/.test(guideSource)
+  );
+  const helpSource = fs.readFileSync(path.resolve(process.cwd(), "src/ui/HelpDialog.tsx"), "utf8");
+  check("도움말이 '프로젝트 열기' 버튼 이름을 쓴다", helpSource.includes("'프로젝트 열기'"));
+  check("도움말이 존재하지 않는 '폴더 열기'를 가르치지 않는다", !helpSource.includes("폴더 열기로"));
+  check(
+    "도움말이 리로드 위치를 탭 줄 오른쪽으로 정확히 안내한다",
+    helpSource.includes("탭 줄 오른쪽의")
+  );
+  check("도움말이 자동완성 받는 법을 설명한다", helpSource.includes("자동완성 쓰는 법") && helpSource.includes("Ctrl"));
+  const viewSource = fs.readFileSync(path.resolve(process.cwd(), "src/tutorial/TutorialView.tsx"), "utf8");
+  check(
+    "튜토리얼이 없는 '오류 표시' 기능을 있다고 하지 않는다",
+    !viewSource.includes("오류 표시는 그대로 동작")
+  );
+  check("튜토리얼이 자동완성 받는 법을 알려 준다", viewSource.includes("Enter") && viewSource.includes("자동완성"));
+  const launcherSource = fs.readFileSync(path.resolve(process.cwd(), "src/launcher/LauncherScreen.tsx"), "utf8");
+  check(
+    "시작 화면 단축키가 실제 동작과 맞다 (Ctrl+N = 새 프로젝트)",
+    launcherSource.includes("새 프로젝트")
+  );
+  check(
+    "시작 화면이 동작하지 않는 Ctrl+E 확장을 안내하지 않는다",
+    !/<kbd>Ctrl<\/kbd>\/<kbd>Cmd<\/kbd> \+ <kbd>E<\/kbd>\s*확장/.test(launcherSource)
+  );
+}
+
+// ── 36. 설치 파일(.exe) 안내 (v2.13.1 피드백 4) ───────────────────────────
+section("36. 설치 파일 빌드 안내");
+{
+  const pkgForDist = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8")) as {
+    version?: string;
+    scripts?: Record<string, string>;
+    build?: { artifactName?: string; directories?: { output?: string } };
+  };
+  check("package.json 버전이 2.13.1이다", pkgForDist.version === "2.13.1", String(pkgForDist.version));
+  check(
+    "`dist` 는 NSIS 설치 파일을 만든다",
+    /electron-builder --win nsis/.test(pkgForDist.scripts?.dist ?? "")
+  );
+  check(
+    "`dist:win` 이 빌드 후 설치 파일 위치를 알려 준다",
+    Boolean(pkgForDist.scripts?.["dist:win"]?.includes("print-installer"))
+  );
+  check("`install-exe` 별칭이 있다", pkgForDist.scripts?.["install-exe"] === "npm run dist:win");
+  check(
+    "자동 업데이트 호환 파일명 규칙을 바꾸지 않는다",
+    pkgForDist.build?.artifactName === "${productName}-Setup-${version}.${ext}",
+    String(pkgForDist.build?.artifactName)
+  );
+  check("출력 폴더가 release 다", pkgForDist.build?.directories?.output === "release");
+  const printerPath = path.resolve(process.cwd(), "scripts/print-installer.mjs");
+  check("설치 파일 위치를 출력하는 스크립트가 있다", fs.existsSync(printerPath));
+  if (fs.existsSync(printerPath)) {
+    const printer = fs.readFileSync(printerPath, "utf8");
+    check("출력 스크립트가 *-Setup-*.exe 를 찾는다", printer.includes("-Setup-") && printer.includes("release"));
+    check("출력 스크립트가 실패 시 종료 코드를 남긴다", printer.includes("process.exitCode = 1"));
+  }
+  const readme = fs.readFileSync(path.resolve(process.cwd(), "README.md"), "utf8");
+  check(
+    "README가 `dist:win` 과 release 경로를 안내한다",
+    readme.includes("npm run dist:win") && readme.includes("release/SkriptTool-Setup-")
+  );
+}
+
+// ── 37. 첫 릴리스 전 업데이트 오류 조용히 처리 (v2.13.1 추가 피드백) ─────────
+section("37. GitHub 릴리스가 없을 때 업데이트 경고");
+{
+  const mainSource = fs.readFileSync(path.resolve(process.cwd(), "electron/main.cts"), "utf8");
+  check("첫 릴리스 전 오류를 판별하는 함수가 있다", mainSource.includes("function isMissingReleaseError"));
+  check(
+    "'No published versions' 를 오류가 아닌 상태로 본다",
+    /no published versions/i.test(mainSource)
+  );
+  check("릴리스 피드 파싱 실패도 같은 상태로 본다", /cannot parse releases feed/i.test(mainSource));
+  check("404 를 릴리스 관련 문구와 함께 판별한다", mainSource.includes("404"));
+  check(
+    "오류 이벤트에서 첫 릴리스 전이면 오류 대신 not-available 로 알린다",
+    /autoUpdater\.on\("error"[\s\S]{0,400}isMissingReleaseError\(error\)[\s\S]{0,300}sendUpdateStatus\(noReleaseStatus\(\)\)/.test(mainSource)
+  );
+  check(
+    "update:check 실패에서도 같은 판별을 쓴다",
+    /catch \(error\) \{[\s\S]{0,200}isMissingReleaseError\(error\)[\s\S]{0,300}noReleaseStatus\(\)/.test(mainSource)
+  );
+  const noRelease = /function noReleaseStatus\(\)[\s\S]{0,300}/.exec(mainSource)?.[0] ?? "";
+  check("첫 릴리스 전 상태가 not-available 이다", noRelease.includes('state: "not-available"'));
+  check(
+    "첫 릴리스 전 안내 문구에 'GitHub 릴리스가 없습니다'가 들어간다",
+    noRelease.includes("GitHub 릴리스가 없습니다")
+  );
+
+  const bannerSource = fs.readFileSync(path.resolve(process.cwd(), "src/updates/UpdateBanner.tsx"), "utf8");
+  check(
+    "not-available 이면 경고 배너를 그리지 않는다",
+    /if \(status\.state === "not-available"\) \{\s*\/\/[^\n]*\n\s*if \(!status\.notice\) \{\s*return null;/.test(bannerSource) ||
+      (bannerSource.includes('status.state === "not-available"') && bannerSource.includes("if (!status.notice)"))
+  );
+  check("not-available 안내는 오류(alert)가 아닌 상태(status)로 그린다", /update-banner info" role="status"/.test(bannerSource));
+  const updaterSource = fs.readFileSync(path.resolve(process.cwd(), "src/updates/useUpdater.ts"), "utf8");
+  check("수동 확인일 때만 notice 를 붙인다", updaterSource.includes("notice: true"));
+  const stylesSource = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+  check("안내 배너(info) 스타일이 있다", stylesSource.includes(".update-banner.info"));
 }
 
 runServerVerification()

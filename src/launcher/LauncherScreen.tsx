@@ -186,16 +186,16 @@ export function LauncherScreen({
 
           <div className="launcher-tips">
             <span>
-              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>N</kbd> 새 파일
+              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>N</kbd> 새 프로젝트
             </span>
             <span>
               <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>O</kbd> 프로젝트 열기
             </span>
             <span>
-              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>E</kbd> 확장
+              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd> 튜토리얼
             </span>
             <span>
-              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd> 튜토리얼
+              <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>,</kbd> 설정
             </span>
             <button className="launcher-tips-help" onClick={onOpenHelp}>
               <LifeBuoy size={12} /> 도움말에서 더 보기
