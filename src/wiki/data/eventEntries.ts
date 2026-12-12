@@ -277,8 +277,8 @@ export const eventEntries: WikiEntry[] = [
         description: "칸 번호(0부터 시작)로 동작을 나눕니다."
       },
       {
-        code: 'on inventory click in a chest inventory:\n  send "&7상자 안을 눌렀습니다" to player',
-        description: "상자 인벤토리에서만 받습니다."
+        code: 'on inventory click:\n  if name of event-inventory is "&6서버 상점":\n    if index of event-slot is 4:\n      cancel event\n      give 1 bread to player',
+        description: "상점 GUI의 4번 칸을 누르면 빵을 줍니다 (제목 → 칸 순서로 확인)."
       }
     ],
     keywords: ["인벤토리", "gui", "상점", "클릭", "inventory click", "event-slot", "event-inventory", "칸"]
