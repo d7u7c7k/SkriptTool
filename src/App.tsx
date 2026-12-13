@@ -66,6 +66,7 @@ import {
   createProjectOnDisk,
   openProjectAtPath,
   openProjectFolder,
+  reconnectWorkspaceServer,
   writeProjectConfigText,
   type OpenedProject
 } from "./workspace/fileSystem";
@@ -75,6 +76,8 @@ import { isTabDirty, type OpenTab, type WorkspaceState } from "./workspace/types
 import { useWorkspace } from "./workspace/useWorkspace";
 import { draftAgeLabel } from "./workspace/drafts";
 import { layoutBadge, layoutSummary } from "./workspace/layout";
+import { applyServerConnect, serverConnectTitle, type ServerConnectResult } from "./workspace/serverConnect";
+import { ServerConnectBanner } from "./ui/ServerConnectBanner";
 
 type Screen = "launcher" | "editor";
 
@@ -130,6 +133,8 @@ export function App() {
   const [launcherWikiTarget, setLauncherWikiTarget] = useState<WikiTarget | null>(null);
   /** 하단 상태줄에만 두면 놓치는 실패(프로젝트 열기·최근 프로젝트 등)를 화면에 띄웁니다. */
   const [errorNotice, setErrorNotice] = useState<ErrorNotice | null>(null);
+  /** 서버 폴더를 열었을 때 자동으로 연결한 결과 (RCON·애드온·버전) */
+  const [serverConnect, setServerConnect] = useState<{ title: string | null; result: ServerConnectResult } | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
   const [environmentMenuToken, setEnvironmentMenuToken] = useState(0);
 
@@ -318,13 +323,21 @@ export function App() {
     async (opened: OpenedProject) => {
       setErrorNotice(null);
       const parsed = parseProjectConfig(opened.configText, opened.state.root.name);
-      const env = environmentOf(parsed.config);
+      const baseEnv = environmentOf(parsed.config);
+      // 서버 폴더(또는 plugins 폴더)를 열었으면 plugins 의 애드온·버전과
+      // server.properties 의 RCON 을 프로젝트 설정에 자동으로 맞춥니다.
+      const detected = opened.server ? applyServerConnect(baseEnv, opened.server) : null;
+      const env = detected?.environment ?? baseEnv;
+      const nextRcon = parsed.config.rcon ?? detected?.rcon ?? defaultRconConfig();
       await loadWorkspace(opened.state);
       setProjectName(parsed.config.name);
       setProjectCreatedAt(parsed.config.createdAt ?? null);
       setEnvironment(env);
-      setRconConfig(parsed.config.rcon ?? defaultRconConfig());
+      setRconConfig(nextRcon);
       setReloadOutcome(null);
+      setServerConnect(
+        detected && detected.notes.length > 0 ? { title: serverConnectTitle(opened.server ?? null, detected), result: detected } : null
+      );
       setScreen("editor");
       setRecents((previous) => {
         if (opened.state.kind === "memory") {
@@ -342,15 +355,19 @@ export function App() {
         });
       });
 
-      if (!opened.configText || parsed.recovered) {
+      const rconNeedsSave = Boolean(detected?.rcon && !parsed.config.rcon);
+      if (!opened.configText || parsed.recovered || detected?.changed || rconNeedsSave) {
         const config = buildProjectConfig(parsed.config.name, env, {
-          createdAt: parsed.config.createdAt
+          createdAt: parsed.config.createdAt,
+          rcon: nextRcon
         });
         await writeProjectConfigText(opened.state, serializeProjectConfig(config));
         setStatus(
-          opened.configText
-            ? `${parsed.config.name}: 설정 파일을 읽지 못해 기본값으로 열고 새로 저장했습니다.`
-            : `${parsed.config.name} 폴더에 설정 파일이 없어 기본값으로 열고 .skripttool.json을 저장했습니다.`
+          opened.configText && !parsed.recovered
+            ? `${parsed.config.name}: 서버에서 읽은 애드온·버전·RCON 설정을 저장했습니다.`
+            : opened.configText
+              ? `${parsed.config.name}: 설정 파일을 읽지 못해 기본값으로 열고 새로 저장했습니다.`
+              : `${parsed.config.name} 폴더에 설정 파일이 없어 기본값으로 열고 .skripttool.json을 저장했습니다.`
         );
       } else {
         const layoutNote =
@@ -473,6 +490,39 @@ export function App() {
   );
 
   /** RCON 주소는 .skripttool.json 에 저장하고, 비밀번호는 main 이 앱 데이터에 따로 저장합니다. */
+  /**
+   * "서버 다시 연결" — server.properties 를 직접 고쳤거나 처음 열 때 RCON 이 꺼져 있던 경우,
+   * 서버 폴더를 다시 읽어 RCON·애드온·버전을 지금 환경에 반영합니다.
+   */
+  const handleReconnectServer = useCallback(async () => {
+    if (!workspace || !environment) {
+      return;
+    }
+    try {
+      const info = await reconnectWorkspaceServer(workspace);
+      if (!info) {
+        setStatus("서버 자동 연결은 데스크톱 앱에서 서버 폴더를 열었을 때만 됩니다.");
+        return;
+      }
+      const applied = applyServerConnect(environment, info);
+      setEnvironment(applied.environment);
+      if (applied.rcon) {
+        setRconConfig(applied.rcon);
+      }
+      setServerConnect({ title: serverConnectTitle(info, applied), result: applied });
+      if (applied.changed) {
+        const config = buildProjectConfig(projectName || workspace.root.name, applied.environment, {
+          createdAt: projectCreatedAt ?? undefined,
+          rcon: applied.rcon ?? rconConfig
+        });
+        await writeProjectConfigText(workspace, serializeProjectConfig(config));
+      }
+      setStatus(applied.notes[0] ?? "서버 폴더를 다시 읽었습니다.");
+    } catch (error) {
+      setStatus(`서버 다시 연결 실패: ${describeError(error)}`);
+    }
+  }, [environment, projectCreatedAt, projectName, rconConfig, workspace]);
+
   const persistRconConfig = useCallback(
     async (next: RconConfig) => {
       setRconConfig(next);
@@ -1079,6 +1129,16 @@ export function App() {
                 onClose={() => setReloadOutcome(null)}
                 onOpenSettings={() => setRconSettingsOpen(true)}
               />
+
+              {serverConnect && (
+                <ServerConnectBanner
+                  title={serverConnect.title}
+                  result={serverConnect.result}
+                  onClose={() => setServerConnect(null)}
+                  onOpenRconSettings={() => setRconSettingsOpen(true)}
+                  onReconnect={() => void handleReconnectServer()}
+                />
+              )}
 
               <div className={`editor-region ${inspectorVisible ? "with-inspector" : ""}`}>
                 <div className="editor-area">

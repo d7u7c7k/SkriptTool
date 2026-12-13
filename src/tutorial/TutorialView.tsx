@@ -10,6 +10,7 @@ import {
   EyeOff,
   Info,
   Lightbulb,
+  ListTree,
   Lock,
   RotateCcw,
   Target,
@@ -34,6 +35,8 @@ import {
   type TutorialStep
 } from "./missions";
 import { TUTORIAL_GUIDE_STORAGE_KEY, guideForStep, sanitizeGuideEnabled } from "./guide";
+import { lineRolesFor } from "./roles";
+import { RichText } from "../ui/RichText";
 import {
   TUTORIAL_STORAGE_KEY,
   defaultTutorialProgress,
@@ -54,36 +57,36 @@ type Props = {
 const GUIDE_FLOW = [
   {
     step: "1",
-    title: "① 왼쪽 위 '이번 목표'를 읽습니다",
-    body: "이번 스텝에서 무엇을 만들지 먼저 확인하고, 바로 아래 참고 예문으로 문법 모양을 익히세요."
+    title: "① '이번 목표'를 읽습니다",
+    body: "무엇을 만들지 먼저 확인하고, **줄마다 하는 일**로 흐름을 잡으세요."
   },
   {
     step: "2",
     title: "② 오른쪽 에디터에 직접 씁니다",
-    body: "타자 치다 자동완성 목록이 뜨면 ↑/↓로 고르고 Enter(또는 Tab)를 누르면 들어갑니다."
+    body: "자동완성 목록이 뜨면 **↑/↓**로 고르고 **Enter**. 그냥 줄바꿈하려면 `Esc`로 목록을 닫고 Enter."
   },
   {
     step: "3",
-    title: "③ 왼쪽 아래 '실시간 검사'가 초록으로 바뀌면 통과",
-    body: "모든 검사가 초록이 되면 오른쪽 아래 '다음 스텝' 버튼이 나타납니다. 막혔을 때는 왼쪽 '힌트 보기'를 누르세요."
+    title: "③ '실시간 검사'가 초록이면 통과",
+    body: "모두 초록이 되면 **다음 스텝** 버튼이 나타납니다. 막히면 **힌트 보기**."
   }
 ];
 
 const GUIDE_SYNTAX = [
   {
     code: "on join:",
-    title: "이벤트·명령어는 이름 뒤에 콜론(:)",
-    note: "명령어도 같은 규칙입니다. 예: `command /상점:` — 콜론이 없으면 블록이 열리지 않습니다."
+    title: "이벤트·명령어는 이름 뒤에 **콜론(:)**",
+    note: "`command /상점:` 도 같습니다. 콜론이 없으면 블록이 열리지 않습니다."
   },
   {
     code: 'on join:\n  send "안녕" to player',
-    title: "블록 안은 스페이스 2칸 들여쓰기",
+    title: "블록 안은 **스페이스 2칸** 들여쓰기",
     note: "들여쓰기가 없으면 블록 밖 코드로 읽힙니다. 탭보다 스페이스가 안전합니다."
   },
   {
     code: 'send "&a환영합니다, %player%님!" to player',
-    title: "글자는 큰따옴표, 값은 %로 감싸기",
-    note: "문구는 \"\" 안에 쓰고, %player%처럼 %로 감싼 값은 그 순간의 값으로 바뀝니다."
+    title: "글자는 **큰따옴표**, 값은 **%로 감싸기**",
+    note: "문구는 \"\" 안에 쓰고, `%player%`처럼 %로 감싼 값은 그 순간의 값으로 바뀝니다."
   }
 ];
 
@@ -296,8 +299,12 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               <div className="tutorial-guide-step" key={item.step}>
                 <span className="tutorial-guide-no">{item.step}</span>
                 <div>
-                  <b>{item.title}</b>
-                  <p>{item.body}</p>
+                  <b>
+                    <RichText text={item.title} />
+                  </b>
+                  <p>
+                    <RichText text={item.body} />
+                  </p>
                 </div>
               </div>
             ))}
@@ -308,8 +315,12 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               <div className="tutorial-syntax" key={item.title}>
                 <pre>{item.code}</pre>
                 <div>
-                  <b>{item.title}</b>
-                  <p>{item.note}</p>
+                  <b>
+                    <RichText text={item.title} />
+                  </b>
+                  <p>
+                    <RichText text={item.note} />
+                  </p>
                 </div>
               </div>
             ))}
@@ -376,7 +387,9 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               <Target size={13} />
               <div>
                 <strong>이번 목표</strong>
-                <p>{step.goal}</p>
+                <p>
+                  <RichText text={step.goal} />
+                </p>
               </div>
             </div>
           </div>
@@ -388,9 +401,27 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               </h4>
               <div className="tutorial-concepts">
                 {step.concepts.map((paragraph, index) => (
-                  <p key={index}>{paragraph}</p>
+                  <p key={index}>
+                    <RichText text={paragraph} />
+                  </p>
                 ))}
               </div>
+            </section>
+
+            <section className="tutorial-block">
+              <h4>
+                <ListTree size={12} /> 줄마다 하는 일
+              </h4>
+              <ul className="tutorial-roles">
+                {lineRolesFor(step.id).map((item, index) => (
+                  <li key={`${step.id}-role-${index}`}>
+                    <code>{item.code}</code>
+                    <span>
+                      <RichText text={item.role} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </section>
 
             <section className="tutorial-block">
@@ -402,7 +433,9 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
                   <figure className="tutorial-example" key={`${step.id}-${index}`}>
                     <figcaption>{example.title}</figcaption>
                     <pre>{example.code}</pre>
-                    <p>{example.note}</p>
+                    <p>
+                      <RichText text={example.note} />
+                    </p>
                   </figure>
                 ))}
               </div>
@@ -419,8 +452,14 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
                 <div className={`tutorial-check ${item.ok ? "ok" : ""}`} key={item.id}>
                   <span className="tutorial-check-mark">{item.ok ? <Check size={11} /> : <Circle size={8} />}</span>
                   <div>
-                    <span>{item.label}</span>
-                    {!item.ok && item.detail && <small>{item.detail}</small>}
+                    <span>
+                      <RichText text={item.label} />
+                    </span>
+                    {!item.ok && item.detail && (
+                      <small>
+                        <RichText text={item.detail} codeClassName="sm" />
+                      </small>
+                    )}
                   </div>
                 </div>
               ))}
@@ -432,7 +471,9 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               </summary>
               <ol>
                 {step.hints.map((hint, index) => (
-                  <li key={index}>{hint}</li>
+                  <li key={index}>
+                    <RichText text={hint} />
+                  </li>
                 ))}
               </ol>
             </details>
@@ -537,9 +578,11 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
               </button>
             </div>
             <strong className="tutorial-guide-badge-title">
-              <Crosshair size={12} /> {guide.title}
+              <Crosshair size={12} /> <RichText text={guide.title} />
             </strong>
-            <p className="tutorial-guide-badge-message">{guide.message}</p>
+            <p className="tutorial-guide-badge-message">
+              <RichText text={guide.message} codeClassName="sm" />
+            </p>
             {guide.hint && <code className="tutorial-guide-badge-hint">{guide.hint}</code>}
             {guide.anchor === "next" && (
               <button className="primary-btn tutorial-guide-badge-action" onClick={goNext}>

@@ -203,6 +203,19 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 
 검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` 전부 통과.
 
+## v2.14 — 서버 폴더 자동 연결 · 드래그 선택 색 · `:` 뒤 자동완성 · 튜토리얼 가독성
+
+1. **마크 서버 폴더를 그냥 열면 알아서 연결** — `plugins` 폴더가 아니라 **서버 폴더(구동기)** 나 `start.bat` 을 골라도 됩니다. `server.properties`·`eula.txt`·`start.bat`/`start.sh`/`run.bat`·`server.jar`/`paper-*.jar`·`plugins`·`world`/`logs` 같은 신호로 서버 루트를 판단하고, `plugins/Skript/scripts`(대소문자 무시)를 스크립트 폴더로 자동 매핑합니다. `plugins` 폴더가 아직 없으면 새 파일을 만들 때 경로를 만들어 줍니다. 일반 `scripts` 폴더는 예전과 100% 같게 동작합니다.
+2. **`plugins/*.jar` → 애드온 자동 추가** — 서버 `plugins` 의 jar 를 읽어 카탈로그 애드온(SkBee, skript-gui, SkQuery, skript-yaml, skript-db, DiSky, Skript-Reflect, Placeholders, Packet, Advancements, SkRayFall, Skellet, TuSKe, SkriptTool NameTag)과 매칭합니다. `plugin.yml` 이 없어도 파일 이름으로 찾고, **Skript 본체는 제외**합니다. 지금 버전과 호환되는 것만 켜고, 호환되지 않는 것은 이유와 함께 알려 줍니다. 이미 켜 둔 애드온은 끄지 않습니다.
+3. **버전 자동 감지** — `version_history.json`(예: `git-Paper-196 (MC: 1.21.4)`) → `logs/latest.log`(`Starting minecraft server version 1.21.4`) → 구동기 jar 이름 순서로 Minecraft 버전을, `plugins` 의 Skript jar 에서 Skript 버전을 읽어 프로젝트에 반영합니다. 목록에 없는 버전(예: `1.21.6`)은 가까운 아래 버전(`1.21.5`)으로 맞추고 그 사실을 알려 줍니다.
+4. **`server.properties` RCON 자동 설정** — `enable-rcon=false` 이거나 `rcon.password` 가 비어 있으면 **자동으로 `enable-rcon=true` · `rcon.port=25575`(없을 때만) · 무작위 20자 비밀번호**를 씁니다. 주석·다른 속성·줄 순서·CRLF 줄바꿈·BOM 은 그대로 두고 바뀌는 키만 고치며, 쓰기 전 원본은 `server.properties.skripttool-backup` 으로 남깁니다(임시 파일 → 이름 바꾸기로 중간 실패에도 원본 보존). 비밀번호는 main 프로세스가 `safeStorage` 에 바로 저장하고 **렌더러로 보내지 않습니다**. 설정하면 화면에 “**server.properties에 RCON을 자동 설정했습니다. 마크 서버를 한 번 재시작하면 리로드가 바로 동작합니다.**” 안내가 뜹니다. 이미 켜져 있으면 그 포트·비밀번호로 자동 연결합니다.
+5. **드래그(텍스트 선택) 색이 계속 빨강이던 진짜 원인 수정** — Monaco 테마의 색은 `Color.fromHex` → `parseHex` 로만 읽고, `#rgb/#rrggbb/#rrggbbaa` 가 아니면 **빨강(`#FF0000`)** 으로 떨어집니다. v2.6 에서 넣은 `rgba(...)` 값들이 그래서 전부 빨강으로 칠해지고 있었습니다. Monaco 에 넘기는 색을 모두 **hex8(`#rrggbbaa`)** 로 바꾸고(`monacoColor` 안전 변환 포함), 테마마다 `colors.selection` 을 두어 프리셋별 자연스러운 선택 색을 씁니다. 설정의 **커스텀 테마 → 드래그 선택 색**에서 직접 고를 수 있고, 바꾸면 Monaco 와 일반 텍스트 `::selection` 에 즉시 반영됩니다. 테마 색이 전부 hex 인지 검증이 확인합니다.
+6. **`:` 뒤에서는 자동완성이 Enter 를 가로채지 않음** — `on join:` · `command /상점:` · `if ...:` · `else:` · `loop ...:` 처럼 블록을 여는 `:` 뒤에서는 자동완성 목록이 뜨지 않아 Enter 가 그대로 줄바꿈입니다. **함수는 예외**로, `function heal(p: ` 처럼 매개변수 타입이나 `:: boolean` 반환형을 적는 자리에서는 목록이 그대로 뜹니다(`Ctrl+Space` 로 직접 부를 때도 동작). 자동완성이 Enter 를 삼켜 한 줄을 더 쳐야 통과하던 문제도 함께 사라집니다.
+7. **튜토리얼·도움말 가독성** — 설명 문단을 한 문장 안(90자 이하)으로 줄이고, `**굵게**`(핵심 행동)와 `` `코드` ``(문법·명령)를 실제 굵은 글자·코드 칩으로 그리는 인라인 강조 렌더러를 넣었습니다. 튜토리얼에는 스텝마다 **“줄마다 하는 일”** 을 붙여 그 줄이 마크 서버에서 무엇을 하는지 한 줄로 알려 줍니다.
+8. **튜토리얼 통과 판정 버그 수정** — 목표 코드만 정확히 쓰면(마지막 줄에 줄바꿈이 없어도) 바로 통과합니다. 블록 안에 주석 한 줄만 있어도 구조 스텝은 통과하고, Enter 로 생긴 빈 줄·CRLF 로 저장된 코드도 같은 결과입니다. 자동 들여쓰기 규칙이 빈 줄마다 들여쓰기를 지우던 문제(`decreaseIndentPattern: /^\s*$/`)도 고쳐, Enter 후 코드가 블록 밖으로 나가지 않습니다.
+
+검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **1000/1000 통과**.
+
 ## 실행
 
 ```bash
@@ -260,7 +273,7 @@ npm run dist:win
 electron/
   main.cts                 창 생성, 프로젝트 생성/열기·설정 파일·파일 IPC, 경로 검증, mcLibrary/RCON IPC
   minecraftLibrary.cts     공용 마크 리소스 라이브러리(마크 경로 탐색·JAR/리소스팩 추출·캐시 관리)
-  mcServer.cts             plugins·서버 폴더 레이아웃 감지, server.properties 파싱, plugins .jar 스캔
+  mcServer.cts             서버 루트·plugins 폴더 레이아웃 감지, server.properties 파싱·RCON 자동 설정, plugins .jar 스캔, 서버 버전 감지
   rconProtocol.cts         RCON 패킷 인코딩·디코딩, sk reload 명령 생성 (순수 함수)
   rcon.cts                 Node net 기반 RCON 클라이언트(인증·명령·응답 조각 수집)
   rconSettings.cts         RCON 비밀번호 보관(userData + safeStorage, 0600)
@@ -271,7 +284,7 @@ src/
   addons/                  확장(애드온) 관리 패널, 카드 설명 생성기(addonGuide)
   rcon/                    리로드 결과 배너·RCON 설정 모달·결과 문구
   theme/                   CSS 변수 + Monaco 테마, 프리셋/커스텀, localStorage
-  workspace/               폴더 트리, 탭, Electron/브라우저/인메모리 파일 어댑터, 레이아웃 문구
+  workspace/               폴더 트리, 탭, Electron/브라우저/인메모리 파일 어댑터, 레이아웃 문구, 서버 자동 연결 로직(serverConnect)
   diagnostics/             정적 진단 규칙과 접이식 진단 바
   inspector/               트리거 파싱 · 실행 흐름 · 변수 요약
   wiki/                    문법 위키(코어·애드온 자료, 검색·필터, 버전 호환 판정, 우측 패널·모달)

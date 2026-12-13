@@ -36,9 +36,10 @@ contextBridge.exposeInMainWorld("skriptApi", {
   plugins: {
     scanAddons: (rootPath: string) => ipcRenderer.invoke("plugins:scanAddons", rootPath)
   },
-  /** server.properties 의 RCON 상태 확인 */
+  /** server.properties 의 RCON 상태 확인 + 서버 자동 연결 */
   server: {
-    rconInfo: (rootPath: string) => ipcRenderer.invoke("server:rconInfo", rootPath)
+    rconInfo: (rootPath: string) => ipcRenderer.invoke("server:rconInfo", rootPath),
+    autoConnect: (rootPath: string) => ipcRenderer.invoke("server:autoConnect", rootPath)
   },
   /**
    * 에디터 리로드 → RCON `sk reload`.

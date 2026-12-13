@@ -2,7 +2,7 @@ import type { Monaco } from "@monaco-editor/react";
 import type { languages } from "monaco-editor";
 import { findAddonPackage, type EnvironmentConfig } from "./catalog";
 import { keywordSpecs } from "./editor/completion/keywords";
-import { buildCompletionCandidates, hoverForWord, type CompletionCandidate } from "./editor/completion/suggest";
+import { buildCompletionCandidates, hoverForWord, suppressCompletionAfterColon, type CompletionCandidate } from "./editor/completion/suggest";
 import { extractSymbols, type CompletionDocument } from "./editor/completion/symbols";
 
 const LANG_ID = "skript";
@@ -202,7 +202,9 @@ export function registerSkriptLanguage(monaco: Monaco) {
     ],
     indentationRules: {
       increaseIndentPattern: /^\s*(on|every|command|function|options|if|else if|else|unless|loop|while|trigger)\b.*:\s*$/i,
-      decreaseIndentPattern: /^\s*$/
+      // 블록을 닫는 줄(else/else if/case)에서만 한 단계 내립니다.
+      // (예전 `/^\s*$/` 는 빈 줄마다 들여쓰기를 지워, Enter 후 코드가 블록 밖으로 나갔습니다)
+      decreaseIndentPattern: /^\s*(else\b|else if\b|case\b|\})/i
     }
   });
 
@@ -266,10 +268,22 @@ export function registerSkriptLanguage(monaco: Monaco) {
 
   monaco.languages.registerCompletionItemProvider(LANG_ID, {
     triggerCharacters: ["{", "@", ":"],
-    provideCompletionItems: (model, position) => {
+    provideCompletionItems: (model, position, context) => {
       const lineContent = model.getLineContent(position.lineNumber);
       const linePrefix = lineContent.slice(0, position.column - 1);
       const word = model.getWordUntilPosition(position);
+
+      // `:` 는 함수 매개변수 타입(`p: player`)·반환형(`:: boolean`)을 적을 때 필요합니다.
+      // 그 밖의 `on join:` · `command /x:` · `if ...:` 처럼 블록을 여는 `:` 뒤에서 목록이 뜨면
+      // Enter 가 후보 삽입이 되어 다음 줄로 넘어가지 못합니다.
+      // 자동 트리거일 때만 막고, 사용자가 Ctrl+Space 로 직접 불렀을 때는 그대로 보여 줍니다.
+      // (triggerKind 를 알 수 없는 구현·테스트에서는 막지 않아 기존 동작을 유지합니다)
+      const triggerKind = monaco.languages.CompletionTriggerKind;
+      const invokedByUser = !triggerKind || context?.triggerKind === triggerKind.Invoke;
+      if (!invokedByUser && suppressCompletionAfterColon(linePrefix)) {
+        return { suggestions: [] };
+      }
+
       let candidates: CompletionCandidate[];
       try {
         candidates = buildCompletionCandidates({

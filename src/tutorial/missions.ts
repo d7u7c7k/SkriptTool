@@ -17,6 +17,7 @@ import {
   findBlocks,
   findCommand,
   findStringLiteral,
+  hasIndentedBodyLine,
   hasLine,
   readLines,
   type TutorialValidation
@@ -72,9 +73,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "on join 이벤트",
         goal: "플레이어가 서버에 들어오는 순간을 잡는 이벤트를 직접 쓴다.",
         concepts: [
-          "Skript는 '무엇이 일어났을 때'가 있어야 실행됩니다. 그게 이벤트이고, `on join:`은 플레이어가 접속한 순간을 잡습니다.",
-          "이벤트 이름 뒤에는 반드시 콜론(`:`)을 붙입니다. 콜론이 없으면 Skript가 이벤트로 읽지 않습니다.",
-          "콜론 다음 줄부터 스페이스 두 칸 들여쓰기로 실행할 코드를 씁니다. 이벤트 안에서 `player`는 방금 접속한 플레이어입니다."
+          "Skript는 **무엇이 일어났을 때**가 있어야 실행됩니다. 그게 `on join:` 이벤트입니다.",
+          "이벤트 이름 뒤에는 **콜론(`:`)** 이 필요합니다. 빠지면 이벤트로 읽지 않습니다.",
+          "다음 줄부터 **스페이스 2칸** 들여쓰기. 그 안의 `player`는 접속한 그 플레이어입니다."
         ],
         examples: [
           {
@@ -94,9 +95,9 @@ export const tutorialMissions: TutorialMission[] = [
           }
         ],
         hints: [
-          "맨 앞에 `on join:` 한 줄을 쓰세요. 앞에 공백이 있으면 이벤트로 인식되지 않습니다.",
-          "블록 안에는 아직 아무것도 없어도 통과합니다. 일단 `# 여기에 메시지` 같은 주석 한 줄을 넣어 두면 들여쓰기를 확인하기 좋습니다.",
-          "들여쓰기는 스페이스 두 칸을 씁니다. 탭을 섞으면 나중에 오류를 찾기 어려워집니다."
+          "맨 앞에 `on join:` 한 줄. 앞에 공백이 있으면 이벤트가 아닙니다.",
+          "블록 안은 **주석이나 실행 줄 아무거나** 한 줄이면 통과합니다.",
+          "들여쓰기는 **스페이스 두 칸**. 탭을 섞으면 나중에 오류를 찾기 어렵습니다."
         ],
         starter: "# 1-1. 플레이어가 들어왔을 때 실행될 이벤트를 직접 써 보세요.\n",
         solution: 'on join:\n  # 다음 스텝에서 이 자리에 메시지를 넣습니다.\n  send "환영합니다!" to player',
@@ -112,7 +113,8 @@ export const tutorialMissions: TutorialMission[] = [
             check(
               "body",
               "이벤트 블록 안에 실행할 줄이 있다",
-              Boolean(block && block.body.length > 0),
+              // 주석 한 줄만 있어도 들여쓰기한 줄이면 통과합니다(다음 스텝에서 진짜 코드를 씁니다).
+              Boolean(block && (block.body.length > 0 || hasIndentedBodyLine(code, /^on join\s*:\s*$/i))),
               "`on join:` 다음 줄을 두 칸 들여쓰고 실행할 내용을 적으세요."
             )
           ]);
@@ -123,9 +125,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "join message 변경",
         goal: "접속한 플레이어에게 원하는 문구를 보낸다.",
         concepts: [
-          "메시지는 `send \"문구\" to player` 세 조각입니다. 보낸다 → 문구 → 받는 사람 순서로 읽으면 됩니다.",
-          "문구는 꼭 큰따옴표로 감쌉니다. 문구 안의 `%player%`는 그 플레이어 이름으로 바뀝니다.",
-          "색은 `&a` 연두, `&6` 금색, `&c` 빨강, `&7` 회색처럼 `&`와 글자로 넣습니다. `&l`은 굵게, `&r`은 색 되돌리기입니다."
+          "메시지는 `send \"문구\" to player` **세 조각**입니다. 보낸다 → 문구 → 받는 사람 순서입니다.",
+          "문구는 **큰따옴표**로 감싸고, 그 안의 `%player%`는 그 플레이어 이름으로 바뀝니다.",
+          "색은 `&a` 연두 · `&6` 금색 · `&c` 빨강처럼 `&`+글자로 넣습니다."
         ],
         examples: [
           {
@@ -192,9 +194,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "상점을 언제 열까 — event와 command",
         goal: "플레이어가 /상점을 입력했을 때 열리는 명령어 블록을 만든다.",
         concepts: [
-          "이벤트는 서버에서 일이 일어나면 저절로, 명령어는 플레이어가 칠 때만 실행됩니다. 상점처럼 '원할 때 여는' 기능은 명령어가 어울립니다.",
-          "`command /상점:` 안에 `trigger:`를 두고, 실제로 실행할 코드는 trigger 안에 씁니다.",
-          "trigger도 블록이라 콜론이 필요하고 그 아래는 두 칸 더 들여씁니다. 그래서 실행 줄은 네 칸 들여쓰기에서 시작합니다."
+          "이벤트는 **저절로**, 명령어는 **플레이어가 칠 때만** 실행됩니다.",
+          "상점처럼 원할 때 여는 기능은 `command`가 어울립니다.",
+          "`command /상점:` 안의 `trigger:` 아래가 실행 줄이고, **네 칸** 들여쓰기입니다."
         ],
         examples: [
           {
@@ -214,9 +216,9 @@ export const tutorialMissions: TutorialMission[] = [
           }
         ],
         hints: [
-          "`command /상점:` 다음 줄을 두 칸 들여쓰고 `trigger:`를 씁니다.",
-          "trigger 안의 코드는 네 칸 들여쓰기입니다(명령어 블록 2칸 + trigger 2칸).",
-          "지금은 아무 실행 줄이나 한 줄 넣으면 통과합니다. 다음 스텝에서 인벤토리를 엽니다."
+          "`command /상점:` 다음 줄을 두 칸 들여쓰고 `trigger:`.",
+          "trigger 안의 코드는 **네 칸** 들여쓰기입니다.",
+          "지금은 **아무 실행 줄이나 한 줄**이면 통과합니다."
         ],
         starter: "# 2-1. /상점 명령어와 trigger 블록을 직접 만들어 보세요.\n",
         solution: 'command /상점:\n  trigger:\n    send "&6상점을 엽니다..." to player',
@@ -249,9 +251,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "원하는 이름·줄 수의 인벤토리 열기",
         goal: "/상점을 입력하면 3줄짜리 \"상점\" 인벤토리가 열리게 한다.",
         concepts: [
-          "`open chest inventory with 3 rows named \"상점\" to player` 한 줄로 3줄짜리 상자 창을 열 수 있습니다.",
-          "`rows`는 1~6이고 한 줄에 9칸입니다. 3줄은 27칸, 6줄은 상자 최대인 54칸입니다.",
-          "`named` 제목은 나중에 클릭 이벤트에서 '이 상점인지' 구분할 때 그대로 씁니다. 다른 창과 겹치지 않게 지으세요."
+          "`open chest inventory with 3 rows named \"상점\" to player` **한 줄**이면 됩니다.",
+          "`rows`는 1~6이고 한 줄에 9칸입니다. 3줄은 27칸입니다.",
+          "`named` 제목은 클릭 이벤트에서 **이 상점인지** 구분하는 열쇠입니다."
         ],
         examples: [
           {
@@ -271,9 +273,9 @@ export const tutorialMissions: TutorialMission[] = [
           }
         ],
         hints: [
-          "`open chest inventory with 3 rows named \"상점\" to player` 한 줄이면 됩니다.",
-          "`row`가 아니라 `rows`입니다. 숫자가 1이면 `row`도 되지만, 3줄이므로 `rows`를 씁니다.",
-          "이 줄은 `trigger:` 아래(네 칸 들여쓰기)에 있어야 /상점을 쳤을 때 실행됩니다."
+          "`open chest inventory with 3 rows named \"상점\" to player` **한 줄**이면 됩니다.",
+          "1이면 `row`, 2 이상은 `rows`입니다. 3줄이므로 `rows`.",
+          "`trigger:` 아래 **네 칸** 들여쓰기에 넣어야 /상점을 칠 때 실행됩니다."
         ],
         starter:
           'command /상점:\n  trigger:\n    # 2-2. 3줄짜리 "상점" 인벤토리를 플레이어에게 열어 보세요.\n',
@@ -318,9 +320,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "클릭·슬롯·아이템 감지",
         goal: "상점 칸을 눌렀을 때만 반응하고, 아이템이 빠져나가지 않게 막는다.",
         concepts: [
-          "인벤토리 클릭은 `on inventory click:`으로 잡습니다. 모든 창 클릭에 반응하므로 `if name of event-inventory is \"상점\":`로 우리 상점만 골라냅니다.",
-          "누른 칸 번호는 `event-slot`, 그 칸의 아이템은 `event-item`입니다. 번호는 0부터 왼쪽 위에서 오른쪽으로 셉니다.",
-          "`cancel event`가 없으면 클릭한 아이템이 커서로 옮겨집니다. 상점에서는 거의 항상 넣어야 합니다."
+          "인벤토리 클릭은 `on inventory click:`으로 잡습니다.",
+          "모든 창에 반응하므로 `if name of event-inventory is \"상점\":`로 **우리 상점만** 고릅니다.",
+          "누른 칸은 `event-slot`(0부터), 아이템은 `event-item`. `cancel event`로 빼돌리기를 막습니다."
         ],
         examples: [
           {
@@ -340,9 +342,9 @@ export const tutorialMissions: TutorialMission[] = [
           }
         ],
         hints: [
-          "`on inventory click:` 아래에서 `if name of event-inventory is \"상점\":`로 한 번 감싸세요.",
-          "슬롯 검사는 `if event-slot is 0:` 처럼, 아이템 검사는 `if event-item is diamond:` 처럼 씁니다.",
-          "`cancel event`는 이름 검사 블록 안에 두어야 다른 인벤토리 클릭을 막지 않습니다."
+          "`on inventory click:` 아래를 `if name of event-inventory is \"상점\":`로 감싸세요.",
+          "슬롯은 `if event-slot is 0:`, 아이템은 `if event-item is diamond:`.",
+          "`cancel event`는 이름 검사 **안에** 두어야 다른 창 클릭을 막지 않습니다."
         ],
         starter:
           "# 2-3. 상점 클릭을 처리하는 이벤트를 직접 써 보세요.\n# 힌트: on inventory click: → 이름 확인 → 슬롯/아이템 확인 → cancel event\n",
@@ -390,9 +392,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "최적화 — 중복 조건 줄이기",
         goal: "같은 이름 검사를 한 번만 하고, 슬롯 분기를 else if로 잇는다.",
         concepts: [
-          "시작 코드는 동작은 하지만 이름 검사를 두 번 하고, 슬롯마다 아이템까지 다시 확인합니다.",
-          "이름 검사는 맨 위에서 한 번만 하고 `stop`으로 빠져나오세요. 아래 코드는 항상 상점일 때만 실행됩니다.",
-          "슬롯 번호가 이미 어떤 아이템인지 정하므로 아이템 검사는 지우고, 두 번째 슬롯부터는 `else if`로 이어 붙입니다."
+          "시작 코드는 같은 이름 검사를 **두 번** 하고, 슬롯마다 아이템까지 다시 봅니다.",
+          "이름 검사는 맨 위에서 **한 번**만 하고 `stop`으로 빠져나오세요.",
+          "슬롯 분기는 `else if`로 잇고, `event-item` 검사 줄은 지웁니다."
         ],
         examples: [
           {
@@ -412,9 +414,9 @@ export const tutorialMissions: TutorialMission[] = [
           }
         ],
         hints: [
-          "맨 위에서 `if name of event-inventory is not \"상점\":` + `stop`으로 걸러 보세요.",
+          "맨 위에서 `if name of event-inventory is not \"상점\":` + `stop`.",
           "`if event-slot is 0:` 다음은 `else if event-slot is 1:`로 잇습니다.",
-          "`event-item` 검사 줄은 모두 지워도 됩니다. 슬롯 번호가 이미 아이템을 정하고 있으니까요."
+          "`event-item` 검사 줄은 모두 지워도 됩니다."
         ],
         starter:
           'on inventory click:\n  if name of event-inventory is "상점":\n    cancel event\n  if name of event-inventory is "상점":\n    if event-slot is 0:\n      if event-item is diamond:\n        give 1 diamond to player\n    if event-slot is 1:\n      if event-item is emerald:\n        give 1 emerald to player\n',
@@ -466,9 +468,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "커스텀 명령어 만들기",
         goal: "직접 만든 명령어로 플레이어에게 보상을 준다.",
         concepts: [
-          "`command /보상:`처럼 이름을 정하면 그 이름의 명령어가 생깁니다. 이름 뒤 콜론을 잊지 마세요.",
-          "`give 1 diamond to player`를 trigger 안에 넣으면 명령어를 칠 때마다 실행됩니다.",
-          "`permission:`, `description:` 같은 설정은 trigger 앞에, 실행할 코드는 trigger 안에 씁니다."
+          "`command /보상:`처럼 이름을 정하면 그 이름의 명령어가 생깁니다.",
+          "실행 줄은 `trigger:` **안에** 넣습니다. 명령어를 칠 때마다 실행됩니다.",
+          "`permission:` · `description:` 같은 설정은 trigger 위에 씁니다."
         ],
         examples: [
           {
@@ -524,9 +526,9 @@ export const tutorialMissions: TutorialMission[] = [
         title: "지역·전역 변수로 쿨다운",
         goal: "같은 명령어를 5초 안에 다시 쓰면 막는 쿨다운을 만든다.",
         concepts: [
-          "`{이름}`은 서버를 다시 켜도 남는 전역 변수, `{_이름}`은 이번 실행에서만 사는 지역 변수입니다.",
-          "쿨다운은 마지막 사용 시각을 기억해야 하므로 전역 변수를 씁니다. `{쿨다운::%player's uuid%}`처럼 `::`로 플레이어별 칸을 나눕니다.",
-          "`difference between now and {쿨다운::%player's uuid%} is less than 5 seconds`로 재고, 아직이면 `stop`으로 끝냅니다."
+          "`{이름}`은 서버를 껐다 켜도 남는 **전역** 변수, `{_이름}`은 이번 실행만 사는 **지역** 변수입니다.",
+          "쿨다운은 마지막 사용 시각을 기억해야 하므로 `{쿨다운::%player's uuid%}`를 씁니다.",
+          "`difference between now and …`로 차이를 재고, 아직이면 `stop`으로 끝냅니다."
         ],
         examples: [
           {

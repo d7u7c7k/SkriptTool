@@ -210,6 +210,8 @@ export type OpenedProject = {
   state: WorkspaceState;
   /** .skripttool.json 원문. 없으면 null (기본값으로 열고 저장하면 됩니다) */
   configText: string | null;
+  /** 서버 폴더(또는 plugins 폴더)를 열었을 때 Electron이 읽어 온 서버 정보 */
+  server?: ServerConnectDto | null;
 };
 
 /**
@@ -236,7 +238,8 @@ export async function openProjectFolder(): Promise<OpenedProject | null> {
     }
     return {
       state: { kind: "electron", root: opened.root, tree: opened.tree, layout: opened.layout },
-      configText: opened.config
+      configText: opened.config,
+      server: opened.server ?? null
     };
   }
 
@@ -263,7 +266,8 @@ export async function openProjectAtPath(targetPath: string): Promise<OpenedProje
   const opened = await api.openProjectAt(targetPath);
   return {
     state: { kind: "electron", root: opened.root, tree: opened.tree, layout: opened.layout },
-    configText: opened.config
+    configText: opened.config,
+    server: opened.server ?? null
   };
 }
 
@@ -282,7 +286,8 @@ export async function createProjectOnDisk(
   const created = await api.createProject(parentPath, folderName, configText, mainContent);
   return {
     state: { kind: "electron", root: created.root, tree: created.tree, layout: created.layout },
-    configText
+    configText,
+    server: created.server ?? null
   };
 }
 
@@ -479,4 +484,19 @@ export async function readWorkspaceRconInfo(workspace: WorkspaceState | null): P
     };
   }
   return api.server.rconInfo(workspace.root.path);
+}
+
+/**
+ * 이미 연 프로젝트에서 서버 자동 연결을 다시 실행합니다.
+ * (server.properties 를 직접 고쳤거나, 처음 열 때 RCON 이 꺼져 있던 경우)
+ */
+export async function reconnectWorkspaceServer(workspace: WorkspaceState | null): Promise<ServerConnectDto | null> {
+  const api = window.skriptApi;
+  if (!api?.server || !workspace || workspace.kind !== "electron") {
+    return null;
+  }
+  if (typeof api.server.autoConnect !== "function") {
+    throw new Error("서버 자동 연결 기능을 이 빌드에서 찾지 못했습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.");
+  }
+  return api.server.autoConnect(workspace.root.path);
 }

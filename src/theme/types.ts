@@ -15,6 +15,11 @@ export type ThemeColors = {
   muted: string;
   /** 포인트 색 (활성 탭, 버튼, 커서) */
   accent: string;
+  /**
+   * 마우스로 드래그해 글자를 선택했을 때의 기본색 (hex).
+   * 실제 투명도는 테마 밝기에 따라 계산해 Monaco 와 `::selection` 에 함께 넣습니다.
+   */
+  selection: string;
 };
 
 export type ThemeEditor = {
