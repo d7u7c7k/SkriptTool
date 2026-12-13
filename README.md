@@ -216,6 +216,14 @@ AI가 코드를 대신 생성하지 않습니다. 대신 지금 쓴 코드가 **
 
 검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **1000/1000 통과**.
 
+## v2.14.1 — 상단바 테마 연동 · 업데이트 팝업
+
+1. **창 위쪽 하얀 띠 제거 — 타이틀바와 메뉴바가 테마를 따라갑니다** — Windows 는 OS 기본 타이틀바와 네이티브 메뉴(`Menu.setApplicationMenu`)를 OS 테마(흰색)로 그려서, 앱 다크/커스텀 테마와 어긋났습니다. 창을 **`titleBarStyle: "hidden"` + `titleBarOverlay`**(높이 34, 배경·기호 색 지정)로 만들고, 앱이 직접 그리는 커스텀 타이틀바(`src/ui/TitleBar.tsx`)를 상단에 두었습니다. 테마가 바뀔 때마다 렌더러가 `theme:updateChrome` IPC 로 현재 표면색·글자색을 보내 `win.setTitleBarOverlay()` 로 최소화·최대화·닫기 버튼 색까지 즉시 바뀝니다(지원하지 않는 플랫폼·구버전에서는 조용히 건너뜁니다).
+2. **메뉴는 앱 안에서 그립니다 (파일 · 편집 · 보기 · 도움말)** — 네이티브 메뉴 띠를 Windows 에서 걷어내고(맥은 시스템 메뉴바 유지), 같은 항목을 타이틀바 안 드롭다운 메뉴로 옮겼습니다. 메뉴 정의는 `src/menu/menuModel.ts` 한 곳에 모았고, 창 이동(`-webkit-app-region: drag`)과 버튼(`no-drag`) 영역을 구분했습니다. 항목과 단축키는 예전 그대로입니다 — 새 프로젝트·프로젝트 열기·새 파일·저장·다른 이름으로 저장·종료 / 실행 취소·다시 실행·잘라내기·복사·붙여넣기·모두 선택 / 사이드바·코드 흐름·튜토리얼·설정·개발자 도구 / 업데이트 확인. 편집·개발자 도구·종료는 `menu:exec` IPC 로 main 이 `webContents` 에 실행합니다. 네이티브 메뉴가 사라진 뒤 비던 `Ctrl+Shift+N`·`Ctrl+Shift+T`·`Ctrl+,` 는 렌더러가 직접 받습니다.
+3. **앱을 켰을 때 “새 버전이 출시되었어요” 팝업** — 예전에는 새 버전을 찾으면 오른쪽 위 배너만 떴고, 눌러야 다운로드가 시작됐습니다. 이제는 **팝업으로 먼저 물어봅니다**: 제목 “새 버전이 출시되었어요”, 현재 버전 → 새 버전, 릴리스 노트, 버튼 **`업데이트` · `나중에`**. `autoDownload = false` 라서 `업데이트`를 누르기 전에는 아무것도 내려받지 않습니다. 누르면 같은 팝업에서 진행률(%)을 보여 주고, 다 받으면 “설치 준비가 끝났어요” + **지금 재시작해서 설치**로 이어집니다. `나중에`를 누르면 이번 실행에서는 다시 뜨지 않고, 타이틀바의 **새 버전 배지**로 언제든 다시 열 수 있습니다. (상태 기계: `src/updates/updatePromptState.ts`)
+
+검증: `tsc` · `tsc -p electron` · `npm run build` · `verify:completion` **1090/1090 통과** (41~43번: 메뉴 정의·단축키 매칭·타이틀바 배선, 업데이트 팝업 상태 기계, 실제 렌더링).
+
 ## 실행
 
 ```bash
@@ -262,6 +270,9 @@ npm run dist:win
 | `Ctrl/Cmd + Alt + S` | 다른 이름으로 저장 (Ctrl/Cmd + Shift + S 는 `send` 코드 삽입 프리셋) |
 | `Ctrl/Cmd + O` | 프로젝트 열기 |
 | `Ctrl/Cmd + N` | 새 `.sk` 파일 (시작 화면에서는 새 프로젝트) |
+| `Ctrl/Cmd + Shift + N` | 새 프로젝트 만들기 |
+| `Ctrl/Cmd + Shift + T` | 캠페인 튜토리얼 |
+| `Ctrl/Cmd + ,` | 설정 (테마·에디터) |
 | `Ctrl/Cmd + E` | 확장(애드온) 관리 (에디터 화면) |
 | `Ctrl/Cmd + B` | 사이드바 접기/펼치기 |
 | `Ctrl/Cmd + Shift + I` | 코드 흐름 패널 토글 |
@@ -280,11 +291,14 @@ electron/
   preload.cts              contextBridge로 skriptApi 노출
 src/
   launcher/                시작 화면과 새 프로젝트 모달
+  menu/                    상단 메뉴바 정의(파일·편집·보기·도움말, 단축키 표기·매칭) 순수 로직
+  updates/                 자동 업데이트 팝업·상태 기계·상태 배너, useUpdater 훅
   project/                 .skripttool.json 직렬화·복구, 최근 프로젝트, 기본 스크립트 템플릿
   addons/                  확장(애드온) 관리 패널, 카드 설명 생성기(addonGuide)
   rcon/                    리로드 결과 배너·RCON 설정 모달·결과 문구
   theme/                   CSS 변수 + Monaco 테마, 프리셋/커스텀, localStorage
   workspace/               폴더 트리, 탭, Electron/브라우저/인메모리 파일 어댑터, 레이아웃 문구, 서버 자동 연결 로직(serverConnect)
+  ui/                      공용 UI — 커스텀 타이틀바(TitleBar)·도움말·오류·서버 배너, 인라인 강조 렌더러
   diagnostics/             정적 진단 규칙과 접이식 진단 바
   inspector/               트리거 파싱 · 실행 흐름 · 변수 요약
   wiki/                    문법 위키(코어·애드온 자료, 검색·필터, 버전 호환 판정, 우측 패널·모달)

@@ -53,11 +53,6 @@ export function LauncherScreen({
   return (
     <div className="launcher">
       <header className="launcher-top">
-        <div className="brand">
-          <span className="brand-mark">S</span>
-          <span className="brand-name">SkriptTool</span>
-          <span className="brand-version">v2</span>
-        </div>
         <div className="launcher-top-spacer" />
         <button
           className="launcher-help"

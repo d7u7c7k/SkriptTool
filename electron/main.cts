@@ -44,6 +44,50 @@ const MAX_DEPTH = 6;
 const CONFIG_FILE = ".skripttool.json";
 const MAIN_FILE = "main.sk";
 
+/* ---------------- 창 상단(타이틀바) 테마 ---------------- */
+
+/** 커스텀 타이틀바 높이(px). 렌더러의 `.app-titlebar` 높이와 같아야 합니다. */
+const TITLEBAR_HEIGHT = 34;
+
+/** 창을 처음 만들 때의 타이틀바 색. 렌더러가 뜨자마자 현재 테마 색으로 바꿉니다. */
+const DEFAULT_CHROME = { color: "#12161d", symbolColor: "#e6edf3" };
+
+/** Windows/Linux 에서만 OS 창 컨트롤 오버레이를 씁니다. macOS 는 신호등 버튼이 따로 있습니다. */
+function supportsTitleBarOverlay(): boolean {
+  return process.platform === "win32" || process.platform === "linux";
+}
+
+/** 렌더러가 보낸 색이 hex 인지 확인합니다(잘못된 값이면 예외가 나므로 먼저 거릅니다). */
+function sanitizeChromeColor(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * 창 오버레이(최소화·최대화·닫기 버튼 영역) 색을 앱 테마에 맞춥니다.
+ * 오버레이를 지원하지 않는 플랫폼·구버전 Electron 에서는 조용히 넘어갑니다.
+ */
+function applyTitleBarOverlay(win: BrowserWindow, color: string, symbolColor: string): boolean {
+  if (!supportsTitleBarOverlay() || win.isDestroyed()) {
+    return false;
+  }
+  const setOverlay = (win as BrowserWindow & {
+    setTitleBarOverlay?: (options: { color: string; symbolColor: string; height: number }) => void;
+  }).setTitleBarOverlay;
+  if (typeof setOverlay !== "function") {
+    return false;
+  }
+  try {
+    setOverlay.call(win, { color, symbolColor, height: TITLEBAR_HEIGHT });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 다이얼로그의 부모 창으로 쓸 주 창. 창을 닫으면 비웁니다. */
 let mainWindow: BrowserWindow | null = null;
 
@@ -55,6 +99,8 @@ type UpdateStateDto = {
   percent?: number;
   message?: string;
   releaseDate?: string;
+  /** 릴리스 노트 (팝업에 보여 줍니다) */
+  notes?: string | null;
 };
 
 let lastUpdateStatus: UpdateStateDto = { state: "idle" };
@@ -90,6 +136,41 @@ function sendUpdateStatus(next: UpdateStateDto) {
   }
 }
 
+/** 렌더러가 보낼 릴리스 노트 길이 제한 (HTML 이 오는 경우도 있어 태그는 걷어 냅니다) */
+function releaseNotesText(notes: UpdateInfo["releaseNotes"]): string | null {
+  if (!notes) {
+    return null;
+  }
+  const raw = Array.isArray(notes)
+    ? notes.map((entry) => `${entry.version ? `v${entry.version}\n` : ""}${entry.note ?? ""}`).join("\n")
+    : String(notes);
+  const text = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  return text ? text.slice(0, 4000) : null;
+}
+
+/**
+ * 새 버전을 찾았을 때의 알림. 다운로드는 하지 않고 "새 버전이 있어요"만 알립니다.
+ * (사용자가 팝업에서 `업데이트`를 눌러야 `update:download` 로 내려받기 시작)
+ */
+type UpdateAvailableDto = {
+  version: string;
+  currentVersion: string;
+  releaseDate: string | null;
+  notes: string | null;
+};
+
+function sendUpdateAvailable(info: UpdateInfo) {
+  const payload: UpdateAvailableDto = {
+    version: info.version,
+    currentVersion: app.getVersion(),
+    releaseDate: info.releaseDate ?? null,
+    notes: releaseNotesText(info.releaseNotes)
+  };
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send("update:available", payload);
+  }
+}
+
 /** 이벤트를 한 번만 연결합니다. 개발 모드(패키징 전)에서는 부르지 않습니다. */
 function configureUpdater() {
   if (updaterReady) {
@@ -103,7 +184,10 @@ function configureUpdater() {
     sendUpdateStatus({ state: "checking", message: "새 버전을 확인하는 중…" });
   });
   autoUpdater.on("update-available", (info: UpdateInfo) => {
-    sendUpdateStatus({ state: "available", version: info.version, releaseDate: info.releaseDate });
+    const notes = releaseNotesText(info.releaseNotes);
+    // autoDownload = false 라서 여기서는 아무것도 받지 않습니다. 팝업으로 먼저 물어봅니다.
+    sendUpdateStatus({ state: "available", version: info.version, releaseDate: info.releaseDate, notes });
+    sendUpdateAvailable(info);
   });
   autoUpdater.on("update-not-available", () => {
     sendUpdateStatus({ state: "not-available", version: app.getVersion(), message: "최신 버전을 쓰고 있습니다." });
@@ -177,6 +261,81 @@ ipcMain.handle("update:install", () => {
   configureUpdater();
   // 다운로드가 끝난 상태에서만 호출됩니다. 창을 닫고 설치 프로그램을 실행합니다.
   setImmediate(() => autoUpdater.quitAndInstall(false, true));
+});
+
+/* ---------------- 창 상단 테마 · 커스텀 메뉴 명령 ---------------- */
+
+/**
+ * 렌더러의 테마가 바뀔 때마다 창 오버레이(타이틀바 배경 + 최소화/최대화/닫기 기호) 색을 맞춥니다.
+ * OS 기본 타이틀바를 쓰면 Windows 테마(흰색)로 고정되어 앱 테마와 어긋나기 때문에,
+ * 창은 titleBarStyle: "hidden" + titleBarOverlay 로 만들고 색만 앱에서 넘겨 줍니다.
+ */
+ipcMain.on("theme:updateChrome", (event, payload: { color?: unknown; symbolColor?: unknown } | null) => {
+  const target = BrowserWindow.fromWebContents(event.sender);
+  const color = sanitizeChromeColor(payload?.color);
+  const symbolColor = sanitizeChromeColor(payload?.symbolColor) ?? color;
+  if (!target || !color || !symbolColor) {
+    return;
+  }
+  applyTitleBarOverlay(target, color, symbolColor);
+});
+
+/** 예전 네이티브 메뉴의 role 몫. 렌더러의 커스텀 메뉴바가 이 IPC 로 부릅니다. */
+type NativeMenuCommand =
+  | "edit-undo"
+  | "edit-redo"
+  | "edit-cut"
+  | "edit-copy"
+  | "edit-paste"
+  | "edit-select-all"
+  | "toggle-devtools"
+  | "quit";
+
+const NATIVE_MENU_COMMANDS = new Set<string>([
+  "edit-undo",
+  "edit-redo",
+  "edit-cut",
+  "edit-copy",
+  "edit-paste",
+  "edit-select-all",
+  "toggle-devtools",
+  "quit"
+]);
+
+ipcMain.handle("menu:exec", (event, command: NativeMenuCommand) => {
+  if (typeof command !== "string" || !NATIVE_MENU_COMMANDS.has(command)) {
+    return false;
+  }
+  const target = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+  const contents = target && !target.isDestroyed() ? target.webContents : null;
+  switch (command as NativeMenuCommand) {
+    case "edit-undo":
+      contents?.undo();
+      return true;
+    case "edit-redo":
+      contents?.redo();
+      return true;
+    case "edit-cut":
+      contents?.cut();
+      return true;
+    case "edit-copy":
+      contents?.copy();
+      return true;
+    case "edit-paste":
+      contents?.paste();
+      return true;
+    case "edit-select-all":
+      contents?.selectAll();
+      return true;
+    case "toggle-devtools":
+      contents?.toggleDevTools();
+      return true;
+    case "quit":
+      app.quit();
+      return true;
+    default:
+      return false;
+  }
 });
 
 type FileNodeDto = { kind: "file"; name: string; path: string; relativePath: string };
@@ -497,10 +656,20 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: "SkriptTool v2",
-    backgroundColor: "#0d1015",
+    backgroundColor: DEFAULT_CHROME.color,
     show: false,
-    // 앱 메뉴(파일·편집·보기·도움말)가 항상 보이도록 자동 숨김을 끕니다.
-    autoHideMenuBar: false,
+    // 창 상단은 앱이 직접 그리는 타이틀바(.app-titlebar)가 씁니다.
+    // macOS 는 신호등 버튼이 내용 위에 겹치는 hiddenInset, Windows 는 hidden + titleBarOverlay.
+    ...(process.platform === "darwin"
+      ? { titleBarStyle: "hiddenInset" as const }
+      : process.platform === "win32"
+        ? {
+            titleBarStyle: "hidden" as const,
+            titleBarOverlay: { color: DEFAULT_CHROME.color, symbolColor: DEFAULT_CHROME.symbolColor, height: TITLEBAR_HEIGHT }
+          }
+        : {}),
+    // 네이티브 메뉴 띠는 Windows 에서 흰 줄로 남으므로 감춥니다(macOS 는 시스템 메뉴바를 씁니다).
+    autoHideMenuBar: process.platform !== "darwin",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -510,7 +679,11 @@ function createWindow() {
   });
 
   mainWindow = window;
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    window.show();
+    // 렌더러가 테마를 읽기 전까지 기본 색으로 두고, 테마가 오면 theme:updateChrome 이 덮어씁니다.
+    applyTitleBarOverlay(window, DEFAULT_CHROME.color, DEFAULT_CHROME.symbolColor);
+  });
   window.on("closed", () => {
     if (mainWindow === window) {
       mainWindow = null;
@@ -1087,7 +1260,9 @@ ipcMain.handle("workspace:saveAs", async (_event, suggestedName: string, content
 });
 
 void app.whenReady().then(() => {
-  Menu.setApplicationMenu(buildAppMenu());
+  // Windows/Linux 는 앱이 직접 그리는 커스텀 메뉴바(파일·편집·보기·도움말)를 씁니다.
+  // 네이티브 메뉴를 남기면 창 위에 OS 색(흰색) 띠가 생겨 앱 테마와 어긋납니다.
+  Menu.setApplicationMenu(process.platform === "darwin" ? buildAppMenu() : null);
   createWindow();
 
   // 설치형 앱에서는 시작 후 한 번 자동으로 새 버전을 확인합니다. (개발 모드에서는 건너뜁니다)

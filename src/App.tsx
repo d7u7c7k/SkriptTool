@@ -59,7 +59,10 @@ import { WikiPanel } from "./wiki/WikiPanel";
 import type { WikiTarget } from "./wiki/compatibility";
 import { wikiEntries } from "./wiki/wikiData";
 import { UpdateBanner } from "./updates/UpdateBanner";
+import { UpdatePrompt } from "./updates/UpdatePrompt";
 import { useUpdater } from "./updates/useUpdater";
+import { matchMenuAccelerator, type MenuCommandId, type NativeMenuCommandId } from "./menu/menuModel";
+import { AppTitleBar } from "./ui/TitleBar";
 import {
   createExampleWorkspace,
   createMemoryProject,
@@ -100,6 +103,9 @@ const PRELOAD_NOTICE: ErrorNotice = {
 
 export function App() {
   const { theme } = useTheme();
+  /** Electron 설치형 앱인지 · 어느 OS 인지 (브라우저 미리보기에서는 "web") */
+  const isElectron = typeof window !== "undefined" && Boolean(window.skriptApi);
+  const platform = window.skriptApi?.platform ?? "web";
 
   const [screen, setScreen] = useState<Screen>("launcher");
   const [status, setStatus] = useState("새 프로젝트를 만들거나 최근 프로젝트를 여세요.");
@@ -185,8 +191,12 @@ export function App() {
   const {
     version: appVersion,
     status: updateStatus,
+    prompt: updatePrompt,
     check: checkUpdates,
-    download: downloadUpdate,
+    startUpdate: startUpdateDownload,
+    laterUpdate,
+    dismissUpdatePrompt,
+    reopenUpdatePrompt,
     install: installUpdate
   } = useUpdater();
 
@@ -741,16 +751,45 @@ export function App() {
   );
 
   /**
-   * Electron 앱 메뉴(파일·편집·보기·도움말)에서 온 액션을 앱의 실제 동작에 연결합니다.
-   * preload가 오래된 빌드면 onMenuAction이 없을 수 있어 메서드까지 확인합니다.
+   * 예전 네이티브 메뉴의 role 몫(실행 취소·복사·붙여넣기·개발자 도구·종료).
+   * Electron 에서는 main 이 webContents 로 실행하고, 브라우저 미리보기에서는 편집 명령만 직접 합니다.
    */
-  useEffect(() => {
-    const api = window.skriptApi;
-    if (!api || typeof api.onMenuAction !== "function") {
-      return;
-    }
-    return api.onMenuAction((action) => {
-      switch (action) {
+  const runNativeMenuCommand = useCallback(
+    (command: NativeMenuCommandId) => {
+      const exec = window.skriptApi?.menu?.exec;
+      if (typeof exec === "function") {
+        void exec(command).catch(() => undefined);
+        return;
+      }
+      const fallback: Partial<Record<NativeMenuCommandId, string>> = {
+        "edit-undo": "undo",
+        "edit-redo": "redo",
+        "edit-cut": "cut",
+        "edit-copy": "copy",
+        "edit-paste": "paste",
+        "edit-select-all": "selectAll"
+      };
+      const browserCommand = fallback[command];
+      if (!browserCommand) {
+        setStatus("이 기능은 설치형 앱에서만 동작합니다.");
+        return;
+      }
+      try {
+        document.execCommand(browserCommand);
+      } catch {
+        setStatus("편집 명령을 실행하지 못했습니다. 입력란을 먼저 눌러 주세요.");
+      }
+    },
+    []
+  );
+
+  /**
+   * 앱 메뉴(파일·편집·보기·도움말)의 명령 한 곳.
+   * 커스텀 타이틀바 메뉴와 Electron 네이티브 메뉴(macOS) 모두 이 함수로 들어옵니다.
+   */
+  const runMenuCommand = useCallback(
+    (command: MenuCommandId) => {
+      switch (command) {
         case "new-project":
           setNewProjectOpen(true);
           return;
@@ -782,10 +821,58 @@ export function App() {
           void checkUpdates();
           return;
         default:
+          runNativeMenuCommand(command);
           return;
       }
-    });
-  }, [checkUpdates, handleOpenProject, runToolShortcut, saveTabAs]);
+    },
+    [checkUpdates, handleOpenProject, runNativeMenuCommand, runToolShortcut, saveTabAs]
+  );
+
+  /**
+   * Electron 앱 메뉴(파일·편집·보기·도움말)에서 온 액션을 앱의 실제 동작에 연결합니다.
+   * preload가 오래된 빌드면 onMenuAction이 없을 수 있어 메서드까지 확인합니다.
+   */
+  useEffect(() => {
+    const api = window.skriptApi;
+    if (!api || typeof api.onMenuAction !== "function") {
+      return;
+    }
+    return api.onMenuAction((action) => runMenuCommand(action));
+  }, [runMenuCommand]);
+
+  /**
+   * 네이티브 메뉴를 걷어낸 뒤(Windows) 비어 버린 메뉴 단축키를 받습니다.
+   * Ctrl+Shift+N(새 프로젝트)·Ctrl+Shift+T(튜토리얼)·Ctrl+,(설정)만 여기서 처리하고,
+   * Ctrl+S·Ctrl+O 같은 나머지는 아래 기존 키 처리가 이미 맡고 있습니다(중복 실행 방지).
+   * macOS 는 시스템 메뉴가 단축키를 가지므로 건너뜁니다.
+   */
+  useEffect(() => {
+    if (platform === "darwin" || !isElectron) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) {
+        return;
+      }
+      const command = matchMenuAccelerator(event, platform);
+      if (!command) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      runMenuCommand(command);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [isElectron, platform, runMenuCommand]);
+
+  /**
+   * 테마가 바뀔 때마다 창 상단(타이틀바 오버레이) 색을 맞춥니다.
+   * Windows Electron 은 이 값이 없으면 OS 기본(흰색) 타이틀바로 남습니다.
+   */
+  useEffect(() => {
+    window.skriptApi?.chrome?.setTheme({ color: theme.colors.surface, symbolColor: theme.colors.text });
+  }, [theme]);
 
   /**
    * 사용자 단축키는 캡처 단계에서 먼저 처리합니다.
@@ -939,7 +1026,19 @@ export function App() {
   const showEditor = screen === "editor" && workspace && environment;
 
   return (
-    <>
+    <div className="app-frame">
+      <AppTitleBar
+        appVersion={appVersion}
+        platform={platform}
+        isElectron={isElectron}
+        pendingUpdateVersion={
+          updatePrompt.phase !== "idle" && !updatePrompt.open
+            ? (updatePrompt.nextVersion ?? updateStatus.version ?? null)
+            : null
+        }
+        onOpenUpdate={reopenUpdatePrompt}
+        onCommand={runMenuCommand}
+      />
       {!showEditor ? (
         <LauncherScreen
           recents={recents}
@@ -975,13 +1074,7 @@ export function App() {
             </div>
           )}
           <header className="topbar">
-            <button className="brand brand-button" title="시작 화면으로 (프로젝트 목록)" onClick={requestGoHome}>
-              <span className="brand-mark">S</span>
-              <span className="brand-name">SkriptTool</span>
-              <span className="brand-version">v2</span>
-            </button>
-
-            <button className="icon-btn" title="시작 화면" onClick={requestGoHome}>
+            <button className="icon-btn" title="시작 화면으로 (프로젝트 목록)" onClick={requestGoHome} aria-label="시작 화면으로">
               <House size={15} />
             </button>
 
@@ -1359,8 +1452,17 @@ export function App() {
         status={updateStatus}
         version={appVersion}
         onCheck={() => void checkUpdates()}
-        onDownload={() => void downloadUpdate()}
+        suppress={updatePrompt.open}
+      />
+
+      <UpdatePrompt
+        state={updatePrompt}
+        currentVersion={appVersion}
+        notes={updateStatus.notes ?? null}
+        onStart={() => void startUpdateDownload()}
         onInstall={() => void installUpdate()}
+        onLater={laterUpdate}
+        onDismiss={dismissUpdatePrompt}
       />
 
       <NewProjectDialog
@@ -1496,6 +1598,6 @@ export function App() {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

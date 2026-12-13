@@ -23,6 +23,8 @@
   --editor-font: "JetBrains Mono", D2Coding, Consolas, monospace;
   --editor-size: 14px;
   --editor-line-height: 23px;
+  /* 커스텀 타이틀바 높이 — main 의 TITLEBAR_HEIGHT(34) 와 같아야 합니다. */
+  --titlebar-height: 34px;
 }
 
 * {
@@ -123,10 +125,191 @@ button:focus:not(:focus-visible) {
 
 /* ---------- shell ---------- */
 
-.app-shell {
+/* 타이틀바 + 내용. 창 상단 띠도 테마 색을 따라갑니다. */
+.app-frame {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- 커스텀 타이틀바 · 메뉴바 ---------- */
+
+.app-titlebar {
+  flex: 0 0 var(--titlebar-height);
+  height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  user-select: none;
+  /* 이 영역을 잡고 끌면 창이 움직입니다. (아래 버튼·메뉴는 no-drag) */
+  -webkit-app-region: drag;
+}
+
+/* macOS 의 신호등(닫기·최소화·최대화) 자리를 비웁니다. */
+.app-titlebar[data-platform="darwin"] {
+  padding-left: 82px;
+}
+
+/* Windows 는 창 컨트롤(최소화·최대화·닫기)이 오른쪽 위에 겹치므로 그 자리를 비웁니다. */
+.app-titlebar[data-platform="win32"] {
+  padding-right: 146px;
+}
+
+.app-titlebar button,
+.app-titlebar .menubar,
+.app-titlebar .titlebar-update {
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.titlebar-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.titlebar-name {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.titlebar-version {
+  font-family: var(--editor-font);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.titlebar-drag {
+  flex: 1;
+  height: 100%;
+  -webkit-app-region: drag;
+}
+
+.titlebar-update {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.titlebar-update:hover {
+  filter: brightness(1.08);
+}
+
+/* 메뉴바(파일 · 편집 · 보기 · 도움말) — 타이틀바 안에서 테마 색으로 그립니다. */
+.menubar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+
+.menubar-section {
+  position: relative;
+}
+
+.menubar-button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.menubar-button:hover,
+.menubar-button.open {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.menubar-button.open {
+  background: var(--hover-strong);
+}
+
+.menubar-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 220;
+  min-width: 216px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.menubar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.menubar-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.menubar-accel {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--editor-font);
+  font-size: 10px;
+}
+
+.menubar-item:hover .menubar-accel {
+  color: var(--accent);
+  opacity: 0.8;
+}
+
+.menubar-separator {
+  height: 1px;
+  margin: 4px 3px;
+  background: var(--border);
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
   background: var(--bg);
   color: var(--text);
 }
@@ -2092,7 +2275,8 @@ kbd {
 /* ---------- launcher ---------- */
 
 .launcher {
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background:
@@ -3794,6 +3978,132 @@ kbd {
   height: 100%;
   background: var(--accent);
   transition: width 0.2s ease;
+}
+
+/* ---------- 업데이트 팝업 (새 버전이 출시되었어요) ---------- */
+
+.update-dialog {
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.update-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px 16px 12px;
+}
+
+.update-dialog-icon {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.update-dialog-icon.ready {
+  background: rgba(74, 222, 128, 0.14);
+  color: var(--ok);
+}
+
+.update-dialog-icon.error {
+  background: rgba(248, 113, 113, 0.14);
+  color: var(--error);
+}
+
+.update-dialog-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.update-dialog-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.update-dialog-versions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0 0;
+  font-family: var(--editor-font);
+  font-size: 11px;
+}
+
+.update-version-now {
+  color: var(--muted);
+}
+
+.update-version-arrow {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.update-version-next {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.update-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+
+.update-dialog-body p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.update-dialog-notes {
+  max-height: 132px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.update-dialog-percent {
+  font-family: var(--editor-font);
+  font-size: 10.5px;
+  text-align: right;
+}
+
+.update-dialog-hint {
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+
+.update-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .launcher-version {
