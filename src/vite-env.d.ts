@@ -108,6 +108,16 @@ type UpdateStatusDto = {
   percent?: number;
   message?: string;
   releaseDate?: string;
+  /** 릴리스 노트 (업데이트 팝업에 보여 줍니다) */
+  notes?: string | null;
+};
+
+/** 새 버전을 찾았을 때(다운로드 전) 오는 알림 */
+type UpdateAvailableDto = {
+  version: string;
+  currentVersion: string;
+  releaseDate: string | null;
+  notes: string | null;
 };
 
 type AppVersionDto = {
@@ -126,6 +136,17 @@ type AppMenuActionDto =
   | "open-tutorial"
   | "open-settings"
   | "check-updates";
+
+/** 커스텀 타이틀바 메뉴에서 main 이 직접 실행하는 명령 (예전 네이티브 메뉴의 role) */
+type NativeMenuCommandDto =
+  | "edit-undo"
+  | "edit-redo"
+  | "edit-cut"
+  | "edit-copy"
+  | "edit-paste"
+  | "edit-select-all"
+  | "toggle-devtools"
+  | "quit";
 
 type PluginJarInfoDto = {
   fileName: string;
@@ -215,6 +236,14 @@ type SkriptApi = {
   writeProjectConfig: (rootPath: string, configText: string) => Promise<void>;
   /** Electron 앱 메뉴에서 온 액션. 브라우저 모드에서는 undefined입니다. */
   onMenuAction?: (callback: (action: AppMenuActionDto) => void) => () => void;
+  /** 커스텀 타이틀바 메뉴의 명령(편집·개발자 도구·종료). 브라우저 모드에서는 undefined입니다. */
+  menu?: {
+    exec: (command: NativeMenuCommandDto) => Promise<boolean>;
+  };
+  /** 창 상단(타이틀바) 색을 테마에 맞춥니다. Windows 외 플랫폼에서는 무시됩니다. */
+  chrome?: {
+    setTheme: (colors: { color: string; symbolColor: string }) => void;
+  };
   /** Electron에서만 제공됩니다. 브라우저 모드에서는 undefined입니다. */
   mcLibrary?: {
     getStatus: () => Promise<McLibraryStatusDto>;
@@ -248,6 +277,8 @@ type SkriptApi = {
     install: () => Promise<void>;
     /** 새 상태를 구독합니다. 반환값을 부르면 구독을 끊습니다. */
     onStatus: (callback: (status: UpdateStatusDto) => void) => () => void;
+    /** 새 버전을 찾았을 때(다운로드 전) 오는 알림 — 업데이트 팝업을 띄웁니다. */
+    onAvailable?: (callback: (info: UpdateAvailableDto) => void) => () => void;
   };
 };
 

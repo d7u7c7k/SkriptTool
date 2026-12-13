@@ -22,6 +22,25 @@ import {
   type CompletionInput
 } from "../src/editor/completion/suggest";
 import { parseRichText, richTextPlain } from "../src/ui/inlineText";
+import { AppTitleBar } from "../src/ui/TitleBar";
+import { UpdatePrompt } from "../src/updates/UpdatePrompt";
+import {
+  acceleratorLabel,
+  acceleratorOf,
+  allMenuItems,
+  filterMenuSections,
+  findMenuItem,
+  matchMenuAccelerator,
+  menuBarLabels,
+  menuSections,
+  rendererAcceleratorIds
+} from "../src/menu/menuModel";
+import {
+  canReopenUpdatePrompt,
+  createUpdatePromptState,
+  releaseNotesPreview,
+  updatePromptReducer
+} from "../src/updates/updatePromptState";
 import { lineRolesFor } from "../src/tutorial/roles";
 import {
   AUTO_RCON_NOTICE,
@@ -1080,10 +1099,13 @@ section("10. Electron 앱 메뉴·폴더 선택 안전장치");
   }
 
   // 10-1 앱 메뉴
-  check("main이 앱 메뉴를 등록한다", mainSource.includes("Menu.setApplicationMenu(buildAppMenu())"));
   check(
-    "메뉴 표시줄을 자동으로 숨기지 않는다",
-    /autoHideMenuBar:\s*false/.test(mainSource) && !/autoHideMenuBar:\s*true/.test(mainSource)
+    "macOS 에서만 네이티브 앱 메뉴를 등록한다 (Windows 는 커스텀 타이틀바 메뉴)",
+    mainSource.includes('Menu.setApplicationMenu(process.platform === "darwin" ? buildAppMenu() : null)')
+  );
+  check(
+    "Windows·Linux 에서는 메뉴 띠를 숨긴다 (흰 띠 방지)",
+    mainSource.includes("autoHideMenuBar: process.platform !== \"darwin\"") && !/autoHideMenuBar:\s*false/.test(mainSource)
   );
   check(
     "파일·편집·보기·도움말 네 메뉴가 있다",
@@ -3686,7 +3708,7 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.14.0이다", pkg.version === "2.14.0", pkg.version);
+  check("패키지 버전이 2.14.1이다", pkg.version === "2.14.1", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
@@ -4434,7 +4456,7 @@ section("36. 설치 파일 빌드 안내");
     scripts?: Record<string, string>;
     build?: { artifactName?: string; directories?: { output?: string } };
   };
-  check("package.json 버전이 2.14.0이다", pkgForDist.version === "2.14.0", String(pkgForDist.version));
+  check("package.json 버전이 2.14.1이다", pkgForDist.version === "2.14.1", String(pkgForDist.version));
   check(
     "`dist` 는 NSIS 설치 파일을 만든다",
     /electron-builder --win nsis/.test(pkgForDist.scripts?.dist ?? "")
@@ -4878,9 +4900,317 @@ section("40. 튜토리얼 목표 코드 · 줄 역할 · 강조");
   check("강조·코드 칩 스타일이 있다", stylesSource40.includes(".rich-code") && stylesSource40.includes(".tutorial-roles"));
 }
 
+// ── 41. 커스텀 타이틀바 · 메뉴바 테마 (v2.14.1 피드백) ─────────────────────
+section("41. 커스텀 타이틀바 · 메뉴바");
+{
+  const labels = menuBarLabels();
+  check("메뉴 막대 순서가 파일·편집·보기·도움말이다", labels.join("·") === "파일·편집·보기·도움말", labels.join("·"));
+
+  const everyItem = allMenuItems();
+  const everyId = everyItem.map((item) => item.id);
+  check("메뉴 명령 id 가 중복되지 않는다", new Set(everyId).size === everyId.length, everyId.join(", "));
+
+  const appActions = [
+    "new-project",
+    "open-project",
+    "new-file",
+    "save",
+    "save-as",
+    "toggle-sidebar",
+    "toggle-inspector",
+    "open-tutorial",
+    "open-settings",
+    "check-updates"
+  ];
+  const nativeCommands = [
+    "edit-undo",
+    "edit-redo",
+    "edit-cut",
+    "edit-copy",
+    "edit-paste",
+    "edit-select-all",
+    "toggle-devtools",
+    "quit"
+  ];
+  const missingApp = appActions.filter((id) => !everyId.includes(id as never));
+  const missingNative = nativeCommands.filter((id) => !everyId.includes(id as never));
+  check("예전 메뉴의 앱 동작 10개가 모두 남아 있다", missingApp.length === 0, missingApp.join(", "));
+  check("예전 메뉴의 역할(편집·개발자 도구·종료) 8개가 모두 있다", missingNative.length === 0, missingNative.join(", "));
+
+  const browserPreview = filterMenuSections(menuSections, { isElectron: false });
+  const browserItems = allMenuItems(browserPreview).map((item) => item.id);
+  check(
+    "브라우저 미리보기에서는 종료·개발자 도구를 숨긴다",
+    !browserItems.includes("quit") && !browserItems.includes("toggle-devtools")
+  );
+  check(
+    "숨긴 항목 때문에 맨 앞·맨 끝에 구분선이 남지 않는다",
+    browserPreview.every((group) => group.entries[0].kind === "item" && group.entries[group.entries.length - 1].kind === "item")
+  );
+  check(
+    "숨긴 항목 때문에 구분선이 두 줄로 겹치지 않는다",
+    browserPreview.every((group) => group.entries.every((entry, index) => entry.kind !== "separator" || group.entries[index - 1]?.kind !== "separator"))
+  );
+  const electronMenu = filterMenuSections(menuSections, { isElectron: true });
+  check("설치형 앱에서는 모든 항목이 보인다", allMenuItems(electronMenu).length === everyItem.length);
+
+  check("Windows 표기는 Ctrl+Shift+N", acceleratorLabel("CmdOrCtrl+Shift+N", "win32") === "Ctrl+Shift+N");
+  check("macOS 표기는 ⇧⌘N", acceleratorLabel("CmdOrCtrl+Shift+N", "darwin") === "⇧⌘N");
+  check("설정 단축키는 Ctrl+,", acceleratorLabel("CmdOrCtrl+,", "win32") === "Ctrl+,");
+  check("F12 는 수정자 없이 표기된다", acceleratorLabel("F12", "win32") === "F12");
+  const redo = findMenuItem("edit-redo");
+  check(
+    "다시 실행은 Windows Ctrl+Y · macOS ⇧⌘Z",
+    Boolean(redo) && acceleratorOf(redo!, "win32") === "CmdOrCtrl+Y" && acceleratorOf(redo!, "darwin") === "CmdOrCtrl+Shift+Z"
+  );
+
+  check("Ctrl+Shift+N → 새 프로젝트", matchMenuAccelerator({ key: "N", ctrlKey: true, shiftKey: true }, "win32") === "new-project");
+  check("Ctrl+Shift+T → 캠페인 튜토리얼", matchMenuAccelerator({ key: "T", ctrlKey: true, shiftKey: true }, "win32") === "open-tutorial");
+  check("Ctrl+, → 설정", matchMenuAccelerator({ key: ",", ctrlKey: true }, "win32") === "open-settings");
+  check("macOS 는 Command 로 같은 단축키를 받는다", matchMenuAccelerator({ key: "n", metaKey: true, shiftKey: true }, "darwin") === "new-project");
+  check("Shift 없는 Ctrl+N 은 여기서 잡지 않는다(새 파일 몫)", matchMenuAccelerator({ key: "n", ctrlKey: true }, "win32") === null);
+  check("Alt 가 섞이면 Ctrl+Shift+N 이 아니다", matchMenuAccelerator({ key: "n", ctrlKey: true, shiftKey: true, altKey: true }, "win32") === null);
+  check("F12 → 개발자 도구", matchMenuAccelerator({ key: "F12" }, "win32", ["toggle-devtools"]) === "toggle-devtools");
+  check(
+    "렌더러가 직접 받는 단축키는 3개(나머지는 기존 키 처리)",
+    rendererAcceleratorIds.join(",") === "new-project,open-tutorial,open-settings",
+    rendererAcceleratorIds.join(",")
+  );
+
+  const mainSource41 = fs.readFileSync(path.resolve(process.cwd(), "electron/main.cts"), "utf8");
+  check("창을 커스텀 타이틀바로 만든다", mainSource41.includes('titleBarStyle: "hidden"'));
+  check("타이틀바 높이가 34 로 맞춰져 있다", /const TITLEBAR_HEIGHT = 34;/.test(mainSource41));
+  check("Windows 창 버튼 오버레이를 테마 색으로 만든다", mainSource41.includes("titleBarOverlay") && mainSource41.includes("symbolColor"));
+  check("렌더러가 보낸 색으로 오버레이를 바꾼다", mainSource41.includes('ipcMain.on("theme:updateChrome"'));
+  check(
+    "setTitleBarOverlay 를 플랫폼·버전 가드로 감싼다",
+    mainSource41.includes("supportsTitleBarOverlay") &&
+      mainSource41.includes("typeof setOverlay !== \"function\"") &&
+      mainSource41.includes("win.isDestroyed()")
+  );
+  check("색 값이 hex 인지 먼저 확인한다", mainSource41.includes("function sanitizeChromeColor"));
+  check(
+    "Windows 에서는 네이티브 메뉴를 걷어낸다(macOS 는 유지)",
+    mainSource41.includes('Menu.setApplicationMenu(process.platform === "darwin" ? buildAppMenu() : null)')
+  );
+  check("메뉴 띠 자동 숨김을 켠다", mainSource41.includes("autoHideMenuBar: process.platform !== \"darwin\""));
+  check(
+    "편집·개발자 도구·종료를 main 이 실행한다",
+    mainSource41.includes('ipcMain.handle("menu:exec"') &&
+      mainSource41.includes("contents?.paste()") &&
+      mainSource41.includes("contents?.toggleDevTools()")
+  );
+
+  const preloadSource41 = fs.readFileSync(path.resolve(process.cwd(), "electron/preload.cts"), "utf8");
+  check(
+    "preload 가 메뉴 실행·타이틀바 색을 노출한다",
+    preloadSource41.includes('"menu:exec"') && preloadSource41.includes('"theme:updateChrome"')
+  );
+
+  const appSource41 = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+  check("앱이 타이틀바를 그린다", appSource41.includes("<AppTitleBar"));
+  check("테마가 바뀌면 타이틀바 색을 보낸다", appSource41.includes("chrome?.setTheme"));
+  check(
+    "메뉴 명령이 한 곳으로 모인다",
+    appSource41.includes("const runMenuCommand") && appSource41.includes("onMenuAction((action) => runMenuCommand(action))")
+  );
+  check("타이틀바 메뉴도 같은 함수로 들어온다", appSource41.includes("onCommand={runMenuCommand}"));
+  check("브라우저 미리보기에선 편집 명령을 직접 실행한다", appSource41.includes("document.execCommand"));
+
+  const titleBarSource41 = fs.readFileSync(path.resolve(process.cwd(), "src/ui/TitleBar.tsx"), "utf8");
+  check("타이틀바가 메뉴 정의를 그대로 쓴다", titleBarSource41.includes("filterMenuSections") && titleBarSource41.includes("acceleratorLabel"));
+  check("바깥을 누르거나 Esc 로 메뉴를 닫는다", titleBarSource41.includes("pointerdown") && titleBarSource41.includes("Escape"));
+
+  const stylesSource41 = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+  check(
+    "잡아 끄는 영역과 버튼 영역을 나눈다",
+    stylesSource41.includes("-webkit-app-region: drag") && stylesSource41.includes("-webkit-app-region: no-drag")
+  );
+  check("타이틀바가 테마 표면색을 쓴다", /\.app-titlebar \{[^}]*background: var\(--surface\)/.test(stylesSource41));
+  check("메뉴 드롭다운도 테마 색을 쓴다", /\.menubar-dropdown \{[^}]*background: var\(--surface\)/.test(stylesSource41));
+  check("Windows 창 버튼 자리를 비운다", stylesSource41.includes('.app-titlebar[data-platform="win32"]'));
+  check("macOS 신호등 자리를 비운다", stylesSource41.includes('.app-titlebar[data-platform="darwin"]'));
+  check("타이틀바 높이 변수가 main 과 같다", stylesSource41.includes("--titlebar-height: 34px"));
+}
+
+// ── 42. 업데이트 팝업 (새 버전이 출시되었어요 · 업데이트 / 나중에) ─────────
+section("42. 업데이트 팝업 상태 기계");
+{
+  const start = createUpdatePromptState();
+  check("처음에는 닫혀 있다", start.phase === "idle" && !start.open);
+
+  const found = updatePromptReducer(start, { type: "status", status: { state: "available", version: "2.14.1" } });
+  check("새 버전을 찾으면 팝업이 열린다", found.open && found.phase === "prompt" && found.nextVersion === "2.14.1");
+
+  const later = updatePromptReducer(found, { type: "later" });
+  check("`나중에` → 닫히고 그 버전을 기억한다", !later.open && later.dismissedVersion === "2.14.1");
+  const again = updatePromptReducer(later, { type: "status", status: { state: "available", version: "2.14.1" } });
+  check("같은 버전 알림으로는 저절로 다시 열리지 않는다", !again.open);
+  const newer = updatePromptReducer(again, { type: "status", status: { state: "available", version: "2.15.0" } });
+  check("더 새 버전이 오면 다시 연다", newer.open && newer.nextVersion === "2.15.0");
+
+  const started = updatePromptReducer(found, { type: "start" });
+  check("`업데이트`를 누르면 다운로드 단계로 간다", started.phase === "downloading" && started.open && started.percent === 0);
+  const progress = updatePromptReducer(started, { type: "status", status: { state: "downloading", percent: 42.4 } });
+  check("다운로드 진행률이 팝업에 반영된다", Math.round(progress.percent) === 42);
+  const ready = updatePromptReducer(progress, { type: "status", status: { state: "downloaded", version: "2.14.1" } });
+  check("다 받으면 설치 준비 상태로 이어진다", ready.phase === "ready" && ready.open && ready.percent === 100);
+  const rePrompt = updatePromptReducer(ready, { type: "status", status: { state: "available", version: "2.14.1" } });
+  check("다운로드 뒤 available 알림이 와도 되돌아가지 않는다", rePrompt.phase === "ready" && rePrompt.open);
+
+  const failed = updatePromptReducer(started, { type: "status", status: { state: "error", message: "네트워크 오류" } });
+  check("다운로드 중 오류는 팝업으로 알린다", failed.phase === "error" && failed.open && failed.message === "네트워크 오류");
+  const retry = updatePromptReducer(failed, { type: "start" });
+  check("`다시 시도`로 다운로드를 다시 시작한다", retry.phase === "downloading" && retry.open);
+  const quiet = updatePromptReducer(start, { type: "status", status: { state: "error", message: "확인 실패" } });
+  check("확인 단계의 오류는 팝업을 열지 않는다(배너 몫)", quiet.phase === "idle");
+
+  const hidden = updatePromptReducer(ready, { type: "dismiss" });
+  check("설치 준비 중 닫아도 다시 열 수 있다", !hidden.open && canReopenUpdatePrompt(hidden));
+  const reopened = updatePromptReducer(hidden, { type: "reopen" });
+  check("상단 배지로 다시 연다", reopened.open && reopened.phase === "ready");
+  check("아무 일도 없었으면 다시 열지 않는다", !updatePromptReducer(start, { type: "reopen" }).open);
+  check(
+    "다운로드 중에는 `업데이트`를 또 눌러도 다시 시작하지 않는다",
+    updatePromptReducer(started, { type: "start" }).phase === "downloading" &&
+      updatePromptReducer(started, { type: "start" }).percent === started.percent
+  );
+
+  check(
+    "릴리스 노트의 마크다운을 걷어 낸다",
+    releaseNotesPreview("## v2.14.1\n- **상단바 테마**\n- 업데이트 팝업") === "v2.14.1\n· 상단바 테마\n· 업데이트 팝업",
+    String(releaseNotesPreview("## v2.14.1\n- **상단바 테마**\n- 업데이트 팝업"))
+  );
+  check("긴 릴리스 노트는 잘라 낸다", (releaseNotesPreview("가".repeat(500), 20) ?? "").length === 21);
+  check("빈 릴리스 노트는 null", releaseNotesPreview("   ") === null);
+
+  const mainSource42 = fs.readFileSync(path.resolve(process.cwd(), "electron/main.cts"), "utf8");
+  check("자동 다운로드를 끈다", /autoUpdater\.autoDownload = false;/.test(mainSource42));
+  check(
+    "새 버전을 찾으면 버전·릴리스 노트를 알린다(다운로드는 안 함)",
+    mainSource42.includes('"update:available"') && mainSource42.includes("sendUpdateAvailable") && mainSource42.includes("releaseNotesText")
+  );
+  check("사용자가 누를 때만 다운로드한다", mainSource42.includes('ipcMain.handle("update:download"'));
+  check("설치·재시작도 사용자가 누를 때만", mainSource42.includes("quitAndInstall"));
+
+  const preloadSource42 = fs.readFileSync(path.resolve(process.cwd(), "electron/preload.cts"), "utf8");
+  check("preload 가 새 버전 알림을 전달한다", preloadSource42.includes('"update:available"') && preloadSource42.includes("onAvailable"));
+
+  const updaterSource42 = fs.readFileSync(path.resolve(process.cwd(), "src/updates/useUpdater.ts"), "utf8");
+  check("useUpdater 가 새 버전 알림을 구독한다", updaterSource42.includes("api.onAvailable"));
+  check("`업데이트`를 눌러야 다운로드가 시작된다", updaterSource42.includes('dispatchPrompt({ type: "start" })'));
+  check("`나중에`는 다운로드하지 않는다", updaterSource42.includes('dispatchPrompt({ type: "later" })'));
+
+  const promptSource42 = fs.readFileSync(path.resolve(process.cwd(), "src/updates/UpdatePrompt.tsx"), "utf8");
+  check("팝업 제목이 '새 버전이 출시되었어요'", promptSource42.includes("새 버전이 출시되었어요"));
+  check("`업데이트` · `나중에` 버튼이 있다", promptSource42.includes("업데이트") && promptSource42.includes("나중에"));
+  check("현재 버전 → 새 버전을 보여 준다", promptSource42.includes("update-version-now") && promptSource42.includes("update-version-next"));
+  check("진행률 막대를 보여 준다", promptSource42.includes('role="progressbar"') && promptSource42.includes("percent}%"));
+  check("다 받으면 재시작 설치로 이어진다", promptSource42.includes("지금 재시작해서 설치") && promptSource42.includes("onInstall"));
+
+  const appSource42 = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+  check("앱이 업데이트 팝업을 띄운다", appSource42.includes("<UpdatePrompt"));
+  check("팝업이 떠 있을 때 배너를 겹치지 않는다", appSource42.includes("suppress={updatePrompt.open}"));
+  check("타이틀바 배지로 팝업을 다시 연다", appSource42.includes("onOpenUpdate={reopenUpdatePrompt}"));
+}
+
+// ── 43. 타이틀바·업데이트 팝업 실제 렌더링 ───────────────────────────────
+section("43. 타이틀바 · 업데이트 팝업 렌더링");
+{
+  const bar = renderToStaticMarkup(
+    React.createElement(AppTitleBar, {
+      appVersion: "2.14.1",
+      platform: "win32",
+      isElectron: true,
+      pendingUpdateVersion: "2.14.1",
+      onOpenUpdate: () => undefined,
+      onCommand: () => undefined
+    })
+  );
+  check(
+    "타이틀바가 파일·편집·보기·도움말 메뉴를 그린다",
+    ["파일", "편집", "보기", "도움말"].every((label) => bar.includes(`>${label}</button>`)),
+    bar.slice(0, 200)
+  );
+  check("타이틀바에 현재 버전이 보인다", bar.includes("v2.14.1"));
+  const macBar = renderToStaticMarkup(
+    React.createElement(AppTitleBar, {
+      appVersion: "2.14.1",
+      platform: "darwin",
+      isElectron: true,
+      pendingUpdateVersion: null,
+      onOpenUpdate: () => undefined,
+      onCommand: () => undefined
+    })
+  );
+  check("macOS 는 시스템 메뉴바를 쓰므로 창 안 메뉴를 그리지 않는다", !macBar.includes(">파일</button>") && macBar.includes('data-platform="darwin"'));
+  check("타이틀바가 OS 를 표시해 창 버튼 자리를 비울 수 있다", bar.includes('data-platform="win32"'));
+  check("새 버전 배지가 그려진다", bar.includes("titlebar-update") && bar.includes("새 버전 v2.14.1"));
+
+  const found = updatePromptReducer(createUpdatePromptState(), {
+    type: "status",
+    status: { state: "available", version: "9.9.9" }
+  });
+  const modal = renderToStaticMarkup(
+    React.createElement(UpdatePrompt, {
+      state: found,
+      currentVersion: "2.14.1",
+      notes: "## v9.9.9\n- 상단바 테마",
+      onStart: () => undefined,
+      onLater: () => undefined,
+      onInstall: () => undefined,
+      onDismiss: () => undefined
+    })
+  );
+  check("팝업 제목이 '새 버전이 출시되었어요'다", modal.includes("새 버전이 출시되었어요"));
+  check("`업데이트`와 `나중에` 버튼이 함께 있다", modal.includes("업데이트</button>") && modal.includes(">나중에</button>"));
+  check("현재 버전 → 새 버전을 보여 준다", modal.includes("v2.14.1") && modal.includes("v9.9.9"));
+  check("릴리스 노트를 보여 준다", modal.includes("update-dialog-notes") && modal.includes("· 상단바 테마"));
+
+  const closed = renderToStaticMarkup(
+    React.createElement(UpdatePrompt, {
+      state: createUpdatePromptState(),
+      currentVersion: "2.14.1",
+      notes: null,
+      onStart: () => undefined,
+      onLater: () => undefined,
+      onInstall: () => undefined,
+      onDismiss: () => undefined
+    })
+  );
+  check("닫힌 상태에서는 팝업을 그리지 않는다", closed === "");
+
+  const downloading = updatePromptReducer(found, { type: "start" });
+  const progressModal = renderToStaticMarkup(
+    React.createElement(UpdatePrompt, {
+      state: updatePromptReducer(downloading, { type: "status", status: { state: "downloading", percent: 64 } }),
+      currentVersion: "2.14.1",
+      notes: null,
+      onStart: () => undefined,
+      onLater: () => undefined,
+      onInstall: () => undefined,
+      onDismiss: () => undefined
+    })
+  );
+  check("다운로드 중에는 진행률을 그린다", progressModal.includes('role="progressbar"') && progressModal.includes("64%"));
+
+  const ready = updatePromptReducer(downloading, { type: "status", status: { state: "downloaded", version: "9.9.9" } });
+  const readyModal = renderToStaticMarkup(
+    React.createElement(UpdatePrompt, {
+      state: ready,
+      currentVersion: "2.14.1",
+      notes: null,
+      onStart: () => undefined,
+      onLater: () => undefined,
+      onInstall: () => undefined,
+      onDismiss: () => undefined
+    })
+  );
+  check("설치 준비 팝업에 재시작 설치 버튼이 있다", readyModal.includes("지금 재시작해서 설치") && readyModal.includes("설치 준비가 끝났어요"));
+}
+
 runServerVerification()
-  .then(runServerConnectVerification)
-  .then(() => {
+  .then(runServerConnectVerification)  .then(() => {
     console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
     if (failures > 0) {
       process.exitCode = 1;

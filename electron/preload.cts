@@ -26,6 +26,20 @@ contextBridge.exposeInMainWorld("skriptApi", {
       ipcRenderer.removeListener("menu:action", listener);
     };
   },
+  /**
+   * 커스텀 타이틀바가 그리는 메뉴의 명령을 main 에 넘깁니다.
+   * 편집(실행 취소·복사·붙여넣기 …)·개발자 도구·종료는 예전 네이티브 메뉴의 role 이 하던 일입니다.
+   */
+  menu: {
+    exec: (command: string) => ipcRenderer.invoke("menu:exec", command)
+  },
+  /**
+   * 창 상단(타이틀바 오버레이) 색을 현재 테마로 맞춥니다.
+   * Windows 에서만 실제로 반영되고, 나머지 플랫폼에서는 main 이 조용히 넘어갑니다.
+   */
+  chrome: {
+    setTheme: (colors: { color: string; symbolColor: string }) => ipcRenderer.send("theme:updateChrome", colors)
+  },
   mcLibrary: {
     getStatus: () => ipcRenderer.invoke("mcLibrary:getStatus"),
     sync: (targetMcVersion: string | null) => ipcRenderer.invoke("mcLibrary:sync", targetMcVersion),
@@ -65,6 +79,14 @@ contextBridge.exposeInMainWorld("skriptApi", {
       ipcRenderer.on("update:status", listener);
       return () => {
         ipcRenderer.removeListener("update:status", listener);
+      };
+    },
+    /** 새 버전을 찾았을 때(다운로드 전) 오는 알림 — 팝업을 띄우는 데 씁니다. */
+    onAvailable: (callback: (info: unknown) => void) => {
+      const listener = (_event: unknown, info: unknown) => callback(info);
+      ipcRenderer.on("update:available", listener);
+      return () => {
+        ipcRenderer.removeListener("update:available", listener);
       };
     }
   }
