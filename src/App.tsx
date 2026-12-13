@@ -9,8 +9,10 @@ import {
   HelpCircle,
   House,
   ListTree,
+  LogIn,
   PanelLeft,
   Pencil,
+  RadioTower,
   Save,
   Settings as SettingsIcon,
   Wrench,
@@ -70,17 +72,23 @@ import {
   openProjectAtPath,
   openProjectFolder,
   reconnectWorkspaceServer,
+  roomWorkspaceFromSnapshot,
   writeProjectConfigText,
   type OpenedProject
 } from "./workspace/fileSystem";
 import { FileTree } from "./workspace/FileTree";
 import { TabBar } from "./workspace/TabBar";
-import { isTabDirty, type OpenTab, type WorkspaceState } from "./workspace/types";
+import { isTabDirty, isWorkspaceReadOnly, type OpenTab, type WorkspaceState } from "./workspace/types";
 import { useWorkspace } from "./workspace/useWorkspace";
 import { draftAgeLabel } from "./workspace/drafts";
 import { layoutBadge, layoutSummary } from "./workspace/layout";
 import { applyServerConnect, serverConnectTitle, type ServerConnectResult } from "./workspace/serverConnect";
 import { ServerConnectBanner } from "./ui/ServerConnectBanner";
+import { RoomExternalBanner, RoomStatusBar } from "./room/RoomStatusBar";
+import { RoomHostDialog } from "./room/RoomHostDialog";
+import { RoomJoinDialog } from "./room/RoomJoinDialog";
+import { permissionLabel } from "./room/roomUi";
+import { useRoom } from "./room/useRoom";
 
 type Screen = "launcher" | "editor";
 
@@ -143,6 +151,9 @@ export function App() {
   const [serverConnect, setServerConnect] = useState<{ title: string | null; result: ServerConnectResult } | null>(null);
   /** 환경 메뉴를 단축키로 열기 위한 신호 (값이 바뀔 때마다 메뉴가 열립니다) */
   const [environmentMenuToken, setEnvironmentMenuToken] = useState(0);
+  /** 원격 방 — 방 열기(호스팅) 모달 / 방 입장 모달 (v2.15) */
+  const [roomHostOpen, setRoomHostOpen] = useState(false);
+  const [roomJoinOpen, setRoomJoinOpen] = useState(false);
 
   /**
    * 문법 위키의 호환성 판정 기준 — 지금 프로젝트의 MC/Skript 버전과 추가한 애드온.
@@ -211,15 +222,44 @@ export function App() {
     openFile,
     refresh,
     createFile,
+    createFolder,
     saveTab,
     saveTabAs,
+    renameFile,
+    deleteFile,
     updateContent,
     closeTab,
     activateTab,
     pendingRestore,
     restorePendingDraft,
-    discardPendingDraft
+    discardPendingDraft,
+    externalChange,
+    reloadExternal,
+    dismissExternal
   } = useWorkspace(setStatus);
+
+  /** 원격 방에 읽기 전용으로 들어왔는지 (저장·만들기·삭제 잠금) */
+  const readOnly = isWorkspaceReadOnly(workspace);
+
+  /** 방 연결이 끊겼을 때(강퇴·방 닫힘·네트워크) — 편집 화면을 정리하고 이유를 알립니다. */
+  const handleRoomDropped = useCallback(
+    (message: string) => {
+      setErrorNotice({
+        title: "방 연결이 끊겼습니다",
+        message,
+        hint: "방장에게 새 방 코드를 받아 다시 입장해 주세요. 편집하던 내용은 임시 저장되어 있습니다."
+      });
+      closeWorkspace();
+      setScreen("launcher");
+      setEnvironment(null);
+      setProjectName("");
+      setStatus(message);
+    },
+    [closeWorkspace]
+  );
+
+  /** 원격 방 상태 (호스트·게스트) — 상단 배지와 모달이 씁니다. */
+  const room = useRoom({ onStatus: setStatus, onDropped: handleRoomDropped });
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -332,6 +372,10 @@ export function App() {
   const applyOpened = useCallback(
     async (opened: OpenedProject) => {
       setErrorNotice(null);
+      // 방에 접속한 채 다른 폴더·프로젝트를 열면 방에서 먼저 나갑니다.
+      if (opened.state.kind !== "room" && room.guestState) {
+        await room.leave();
+      }
       const parsed = parseProjectConfig(opened.configText, opened.state.root.name);
       const baseEnv = environmentOf(parsed.config);
       // 서버 폴더(또는 plugins 폴더)를 열었으면 plugins 의 애드온·버전과
@@ -349,21 +393,35 @@ export function App() {
         detected && detected.notes.length > 0 ? { title: serverConnectTitle(opened.server ?? null, detected), result: detected } : null
       );
       setScreen("editor");
-      setRecents((previous) => {
-        if (opened.state.kind === "memory") {
-          return previous;
-        }
-        return rememberProject(previous, {
-          id: opened.state.root.path,
-          name: parsed.config.name,
-          path: opened.state.root.path,
-          kind: opened.state.kind,
-          minecraftVersion: env.minecraftVersion,
-          skriptVersion: env.skriptVersion,
-          addonCount: env.addons.length + (env.customAddons ?? []).filter((entry) => entry.enabled !== false).length,
-          openedAt: new Date().toISOString()
+      const isRoom = opened.state.kind === "room";
+      if (!isRoom) {
+        setRecents((previous) => {
+          if (opened.state.kind === "memory") {
+            return previous;
+          }
+          return rememberProject(previous, {
+            id: opened.state.root.path,
+            name: parsed.config.name,
+            path: opened.state.root.path,
+            kind: opened.state.kind,
+            minecraftVersion: env.minecraftVersion,
+            skriptVersion: env.skriptVersion,
+            addonCount: env.addons.length + (env.customAddons ?? []).filter((entry) => entry.enabled !== false).length,
+            openedAt: new Date().toISOString()
+          });
         });
-      });
+      }
+
+      if (isRoom) {
+        // 방의 `.skripttool.json` 은 방장 컴퓨터의 것입니다. 참가자는 고치지 않습니다.
+        const info = opened.state.room;
+        setStatus(
+          `원격 방 입장 완료 · ${info?.roomName ?? ""} · ${info?.nickname ?? ""} (${permissionLabel(
+            info?.permission
+          )}) · 저장하면 방장 폴더에 바로 반영됩니다`
+        );
+        return;
+      }
 
       const rconNeedsSave = Boolean(detected?.rcon && !parsed.config.rcon);
       if (!opened.configText || parsed.recovered || detected?.changed || rconNeedsSave) {
@@ -389,7 +447,7 @@ export function App() {
         );
       }
     },
-    [loadWorkspace]
+    [loadWorkspace, room]
   );
 
   const handleCreateProject = useCallback(
@@ -484,6 +542,11 @@ export function App() {
         setStatus(note);
         return;
       }
+      if (workspace.kind === "room") {
+        // 방의 버전·애드온 설정은 방장 폴더의 `.skripttool.json` 이 기준입니다.
+        setStatus(`${note} · 원격 방에서는 내 화면에만 적용되고 방장 폴더 설정은 바뀌지 않습니다.`);
+        return;
+      }
       try {
         const config = buildProjectConfig(projectName || workspace.root.name, next, {
           createdAt: projectCreatedAt ?? undefined,
@@ -539,6 +602,10 @@ export function App() {
       if (!workspace || !environment) {
         return;
       }
+      if (workspace.kind === "room") {
+        setStatus("RCON 리로드는 방장(A컴)만 할 수 있습니다. 참가자가 저장하면 방장 폴더에 바로 저장됩니다.");
+        return;
+      }
       try {
         const config = buildProjectConfig(projectName || workspace.root.name, environment, {
           createdAt: projectCreatedAt ?? undefined,
@@ -561,6 +628,21 @@ export function App() {
     async (scope: ReloadScope) => {
       const api = window.skriptApi;
       const scriptPath = scope === "file" ? activeTab?.relativePath ?? null : null;
+      if (workspace && workspace.kind === "room") {
+        const outcome: ReloadOutcome = {
+          ok: false,
+          command: "",
+          response: "",
+          message:
+            "RCON 리로드는 방장(A컴)만 할 수 있습니다. 참가자가 저장한 스크립트도 방장 폴더에 바로 저장되니, 방장이 A컴에서 리로드하면 됩니다.",
+          scope,
+          scriptName: scriptPath,
+          at: new Date().toISOString()
+        };
+        setReloadOutcome(outcome);
+        setStatus(reloadStatusLine(outcome));
+        return;
+      }
       if (!workspace || workspace.kind !== "electron" || !api?.rcon) {
         const outcome: ReloadOutcome = {
           ok: false,
@@ -633,6 +715,33 @@ export function App() {
     },
     [activeTab, rconConfig.host, rconConfig.port, saveTab, tabs, workspace]
   );
+
+  /** 방 입장 성공 → 참가자용 워크스페이스로 편집 화면을 엽니다. */
+  const handleJoinedRoom = useCallback(
+    async (snapshot: RoomGuestSnapshotDto) => {
+      await applyOpened({ state: roomWorkspaceFromSnapshot(snapshot), configText: snapshot.config });
+    },
+    [applyOpened]
+  );
+
+  /** 방에서 나가기 — 저장하지 않은 파일은 먼저 저장을 시도합니다. */
+  const handleLeaveRoom = useCallback(async () => {
+    for (const tab of tabs) {
+      if (isTabDirty(tab) && !readOnly) {
+        const saved = await saveTab(tab.path);
+        if (!saved) {
+          setStatus(`${tab.name} 저장에 실패해 방에서 나가지 않았습니다.`);
+          return;
+        }
+      }
+    }
+    await room.leave();
+    closeWorkspace();
+    setScreen("launcher");
+    setEnvironment(null);
+    setProjectName("");
+    setStatus("방에서 나왔습니다.");
+  }, [closeWorkspace, readOnly, room, saveTab, tabs]);
 
   const handleQuickAddAddon = useCallback(
     (addonId: string) => {
@@ -795,6 +904,12 @@ export function App() {
           return;
         case "open-project":
           void handleOpenProject();
+          return;
+        case "open-room":
+          setRoomHostOpen(true);
+          return;
+        case "join-room":
+          setRoomJoinOpen(true);
           return;
         case "new-file":
           runToolShortcut("new-file");
@@ -1013,14 +1128,22 @@ export function App() {
   };
 
   const kindLabel =
-    workspace?.kind === "electron" ? "로컬 폴더" : workspace?.kind === "browser" ? "브라우저 폴더" : "메모리 프로젝트";
+    workspace?.kind === "electron"
+      ? "로컬 폴더"
+      : workspace?.kind === "browser"
+        ? "브라우저 폴더"
+        : workspace?.kind === "room"
+          ? "원격 방"
+          : "메모리 프로젝트";
   const layoutTag = layoutBadge(workspace?.layout);
   const configPathLabel = workspace
     ? workspace.kind === "electron"
       ? `${workspace.root.path}/${PROJECT_CONFIG_FILE}`
       : workspace.kind === "browser"
         ? `${PROJECT_CONFIG_FILE} (브라우저 폴더)`
-        : `${PROJECT_CONFIG_FILE} (메모리 · 저장 안 됨)`
+        : workspace.kind === "room"
+          ? `${PROJECT_CONFIG_FILE} (원격 방 · 방장 폴더)`
+          : `${PROJECT_CONFIG_FILE} (메모리 · 저장 안 됨)`
     : PROJECT_CONFIG_FILE;
 
   const showEditor = screen === "editor" && workspace && environment;
@@ -1039,6 +1162,12 @@ export function App() {
         onOpenUpdate={reopenUpdatePrompt}
         onCommand={runMenuCommand}
       />
+      <RoomStatusBar
+        hostState={room.hostState}
+        guestState={room.guestState}
+        onOpenHost={() => setRoomHostOpen(true)}
+        onLeave={() => void handleLeaveRoom()}
+      />
       {!showEditor ? (
         <LauncherScreen
           recents={recents}
@@ -1052,6 +1181,11 @@ export function App() {
           onRemoveRecent={(id) => setRecents((previous) => forgetProject(previous, id))}
           onBrowseExample={() => void handleBrowseExample()}
           onOpenSettings={() => openSettings(null)}
+          onOpenRoom={() => setRoomHostOpen(true)}
+          onJoinRoom={() => setRoomJoinOpen(true)}
+          roomAvailable={room.supported}
+          hosting={Boolean(room.hostState?.running)}
+          guestInRoom={Boolean(room.guestState)}
           onOpenTutorial={() => setTutorialOpen(true)}
           onOpenWiki={(target) => {
             setLauncherWikiTarget(target ?? defaultWikiTarget);
@@ -1092,6 +1226,19 @@ export function App() {
               <button className="mini-btn" onClick={() => setNewProjectOpen(true)} title="새 프로젝트 만들기">
                 <FilePlus2 size={13} /> 새 프로젝트
               </button>
+              {room.supported && (
+                <button
+                  className={`icon-btn ${room.hostState?.running ? "active" : ""}`}
+                  title={
+                    room.hostState?.running
+                      ? `방 운영 중 — 코드·비번·참가자 관리 (친구 ${Math.max(0, room.hostState.participants.length - 1)}명 접속)`
+                      : "원격 방 — 지금 폴더를 공유해 친구와 함께 편집 (A컴)"
+                  }
+                  onClick={() => setRoomHostOpen(true)}
+                >
+                  <RadioTower size={16} />
+                </button>
+              )}
               {!sidebarOpen && (
                 <button className="icon-btn" title="사이드바 열기 (Ctrl/Cmd+B)" onClick={() => setSidebarOpen(true)}>
                   <PanelLeft size={16} />
@@ -1192,6 +1339,10 @@ export function App() {
                   onOpenFolder={() => void handleOpenProject()}
                   onRefresh={() => void refresh()}
                   onCreateFile={createFile}
+                  onCreateFolder={createFolder}
+                  onRenameFile={(node, nextName) => renameFile(node.relativePath, nextName)}
+                  onDeleteFile={(node) => deleteFile(node.relativePath)}
+                  readOnly={readOnly}
                   onCollapse={() => setSidebarOpen(false)}
                   creating={creatingFile}
                   onRequestCreate={() => setCreatingFile(true)}
@@ -1206,12 +1357,24 @@ export function App() {
                 activePath={activePath}
                 onActivate={activateTab}
                 onClose={requestClose}
-                onNewFile={startNewFile}
+                onNewFile={() => {
+                  if (readOnly) {
+                    setStatus("읽기 전용 권한입니다. 방장에게 편집 권한을 받아야 파일을 만들 수 있습니다.");
+                    return;
+                  }
+                  startNewFile();
+                }}
                 onSave={() => void saveTab()}
-                onSaveAs={() => void saveTabAs()}
-                canSave={Boolean(activeTab)}
-                onReload={() => void handleReload("file")}
-                onReloadAll={() => void handleReload("all")}
+                onSaveAs={() => {
+                  if (workspace.kind === "room") {
+                    setStatus("원격 방에서는 파일 트리의 이름 바꾸기를 써 주세요.");
+                    return;
+                  }
+                  void saveTabAs();
+                }}
+                canSave={Boolean(activeTab) && !readOnly}
+                onReload={workspace.kind === "room" ? undefined : () => void handleReload("file")}
+                onReloadAll={workspace.kind === "room" ? undefined : () => void handleReload("all")}
                 onOpenRconSettings={() => setRconSettingsOpen(true)}
                 reloading={reloading}
                 rconLabel={rconEndpointLabel(rconConfig)}
@@ -1222,6 +1385,14 @@ export function App() {
                 onClose={() => setReloadOutcome(null)}
                 onOpenSettings={() => setRconSettingsOpen(true)}
               />
+
+              {externalChange && (
+                <RoomExternalBanner
+                  change={externalChange[1]}
+                  onReload={() => void reloadExternal()}
+                  onDismiss={dismissExternal}
+                />
+              )}
 
               {serverConnect && (
                 <ServerConnectBanner
@@ -1241,6 +1412,7 @@ export function App() {
                       theme={theme}
                       settings={editorSettings}
                       diagnostics={diagnostics}
+                      readOnly={readOnly}
                       onContentChange={(value) => updateContent(activeTab.path, value)}
                       onCursorChange={(line, column) => setCursor({ line, column })}
                       onEditorReady={(mounted) => {
@@ -1251,9 +1423,11 @@ export function App() {
                     <div className="editor-empty">
                       <FilePlus2 size={20} />
                       <p>왼쪽에서 .sk 파일을 선택하거나 새 파일을 만드세요.</p>
-                      <button className="ghost-btn" onClick={() => setCreatingFile(true)}>
-                        새 파일
-                      </button>
+                      {!readOnly && (
+                        <button className="ghost-btn" onClick={() => setCreatingFile(true)}>
+                          새 파일
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1463,6 +1637,31 @@ export function App() {
         onInstall={() => void installUpdate()}
         onLater={laterUpdate}
         onDismiss={dismissUpdatePrompt}
+      />
+
+      <RoomHostDialog
+        open={roomHostOpen}
+        hostState={room.hostState}
+        currentProject={
+          workspace && workspace.kind === "electron"
+            ? { name: projectName || workspace.root.name, path: workspace.root.path }
+            : null
+        }
+        onClose={() => setRoomHostOpen(false)}
+        onStart={room.startHost}
+        onStop={room.stopHost}
+        onSetPublicAddress={room.setPublicAddress}
+        onSetPermission={room.setParticipantPermission}
+        onKick={room.kickParticipant}
+        onStatus={setStatus}
+      />
+
+      <RoomJoinDialog
+        open={roomJoinOpen}
+        canJoin={isElectron && room.supported}
+        onClose={() => setRoomJoinOpen(false)}
+        onJoin={room.join}
+        onJoined={handleJoinedRoom}
       />
 
       <NewProjectDialog

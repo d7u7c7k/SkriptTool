@@ -14,6 +14,8 @@ type Props = {
   theme: ThemeDefinition;
   settings: EditorSettings;
   diagnostics: Diagnostic[];
+  /** 원격 방에서 읽기 전용 권한이면 글자를 고칠 수 없습니다. (v2.15) */
+  readOnly?: boolean;
   onContentChange: (value: string) => void;
   onCursorChange: (line: number, column: number) => void;
   onEditorReady?: (mounted: editor.IStandaloneCodeEditor) => void;
@@ -30,7 +32,7 @@ const markerSeverity = (monaco: Monaco, severity: Diagnostic["severity"]) => {
   return monaco.MarkerSeverity.Hint;
 };
 
-export function SkriptEditor({ tab, theme, settings, diagnostics, onContentChange, onCursorChange, onEditorReady }: Props) {
+export function SkriptEditor({ tab, theme, settings, diagnostics, readOnly, onContentChange, onCursorChange, onEditorReady }: Props) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const diagnosticsRef = useRef(diagnostics);
@@ -211,6 +213,7 @@ export function SkriptEditor({ tab, theme, settings, diagnostics, onContentChang
         scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
         fixedOverflowWidgets: true,
         contextmenu: true,
+        readOnly: Boolean(readOnly),
         ariaLabel: "Skript 코드 에디터"
       }}
     />

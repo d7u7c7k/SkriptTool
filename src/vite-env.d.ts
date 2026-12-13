@@ -128,6 +128,8 @@ type AppVersionDto = {
 type AppMenuActionDto =
   | "new-project"
   | "open-project"
+  | "open-room"
+  | "join-room"
   | "new-file"
   | "save"
   | "save-as"
@@ -215,6 +217,122 @@ type RconCommandDto = {
   elapsedMs?: number;
 };
 
+/** 방 권한 — write(읽기+쓰기) / read(읽기 전용) */
+type RoomPermissionDto = "write" | "read";
+
+type RoomParticipantDto = {
+  id: string;
+  nickname: string;
+  permission: RoomPermissionDto;
+  joinedAt: string;
+  lastSeen: string;
+  isHost: boolean;
+};
+
+/** 방장(A컴) 화면이 쓰는 상태 */
+type RoomHostStateDto = {
+  running: boolean;
+  roomId: string;
+  roomName: string;
+  rootPath: string;
+  rootName: string;
+  port: number | null;
+  lanAddresses: string[];
+  address: string | null;
+  publicAddress: string | null;
+  secure: boolean;
+  /** 초대 코드 (SKR-…) */
+  code: string;
+  /** 방 비밀번호 (방장 화면에서만 보임) */
+  password: string;
+  defaultPermission: RoomPermissionDto;
+  nickname: string;
+  participants: RoomParticipantDto[];
+  startedAt: string;
+};
+
+/** 참가자(B·C컴)가 받는 방 스냅샷 */
+type RoomGuestSnapshotDto = {
+  roomId: string;
+  roomName: string;
+  rootName: string;
+  code: string;
+  address: string | null;
+  nickname: string;
+  permission: RoomPermissionDto;
+  selfId: string;
+  /** 공유 폴더 안 `.sk` 파일의 상대 경로 목록 */
+  entries: string[];
+  config: string | null;
+  participants: RoomParticipantDto[];
+};
+
+type RoomEventDto = {
+  seq: number;
+  /** 방장 앱이 자기 화면에 반영하려고 받는 이벤트인지 (참가자가 한 일) */
+  hostRoom?: boolean;
+  /** hostRoom 이벤트가 일어난 공유 폴더 (절대 경로) */
+  roomRoot?: string;
+  type:
+    | "tree-changed"
+    | "file-changed"
+    | "file-created"
+    | "file-deleted"
+    | "file-renamed"
+    | "folder-created"
+    | "participants"
+    | "permission"
+    | "kicked"
+    | "closed";
+  at: string;
+  by?: string;
+  nickname?: string;
+  path?: string;
+  from?: string;
+  to?: string;
+  permission?: RoomPermissionDto;
+  participants?: RoomParticipantDto[];
+  message?: string;
+};
+
+type RoomJoinResultDto =
+  | { ok: true; snapshot: RoomGuestSnapshotDto }
+  | { ok: false; message: string };
+
+type RoomActionResultDto = { ok: boolean; message?: string; state?: RoomHostStateDto | null };
+
+type RoomApiDto = {
+  hostPickFolder: () => Promise<string | null>;
+  hostStart: (input: {
+    folderPath?: string;
+    roomName?: string;
+    password?: string;
+    nickname?: string;
+    permission?: RoomPermissionDto;
+    publicAddress?: string | null;
+    port?: number;
+  }) => Promise<{ ok: boolean; message?: string; state: RoomHostStateDto | null }>;
+  hostStop: () => Promise<RoomActionResultDto>;
+  hostState: () => Promise<RoomHostStateDto | null>;
+  hostSetPublicAddress: (address: string | null) => Promise<RoomActionResultDto>;
+  hostPermission: (id: string, permission: RoomPermissionDto) => Promise<RoomActionResultDto>;
+  hostKick: (id: string) => Promise<RoomActionResultDto>;
+  join: (input: { code: string; password: string; nickname: string }) => Promise<RoomJoinResultDto>;
+  leave: () => Promise<{ ok: boolean; message?: string }>;
+  state: () => Promise<RoomGuestSnapshotDto | null>;
+  snapshot: () => Promise<RoomGuestSnapshotDto>;
+  ping: (code: string) => Promise<{ ok: boolean; message?: string; room?: { id: string; name: string; rootName: string } }>;
+  readFile: (relativePath: string) => Promise<{ content: string; mtime: string | null }>;
+  writeFile: (relativePath: string, content: string) => Promise<void>;
+  createFile: (relativePath: string, content: string) => Promise<CreatedFileDto>;
+  createFolder: (relativePath: string) => Promise<{ path: string; relativePath: string }>;
+  rename: (fromRelative: string, toRelative: string) => Promise<CreatedFileDto & { from: string }>;
+  remove: (relativePath: string) => Promise<{ ok: boolean; relativePath: string }>;
+  onEvent: (callback: (event: RoomEventDto) => void) => () => void;
+  onDropped: (callback: (payload: { message: string }) => void) => () => void;
+  onHostState: (callback: (state: RoomHostStateDto) => void) => () => void;
+};
+
 type SkriptApi = {
   platform: string;
   openFolder: () => Promise<WorkspaceSnapshotDto | null>;
@@ -222,6 +340,12 @@ type SkriptApi = {
   readFile: (path: string) => Promise<string>;
   writeFile: (path: string, content: string) => Promise<void>;
   createFile: (rootPath: string, relativePath: string, content: string) => Promise<CreatedFileDto>;
+  /** 폴더 만들기 (파일 트리) */
+  createFolder: (rootPath: string, relativePath: string) => Promise<{ path: string; relativePath: string }>;
+  /** 이름 바꾸기 — 같은 워크스페이스 안에서만 */
+  renameEntry: (rootPath: string, fromRelative: string, toRelative: string) => Promise<CreatedFileDto & { from: string }>;
+  /** 삭제 — 파일, 또는 빈 폴더 */
+  deleteEntry: (rootPath: string, relativePath: string) => Promise<{ ok: boolean; relativePath: string }>;
   saveFileAs: (suggestedName: string, content: string) => Promise<SavedFileDto | null>;
   pickProjectLocation: () => Promise<string | null>;
   createProject: (
@@ -269,6 +393,8 @@ type SkriptApi = {
     test: (host: string, port: number) => Promise<RconCommandDto>;
     reload: (host: string, port: number, scriptPath: string | null) => Promise<RconCommandDto>;
   };
+  /** 원격 방 (v2.15). Electron에서만 제공됩니다. */
+  room?: RoomApiDto;
   /** 설치형 앱의 자동 업데이트 (electron-updater). 브라우저 모드에서는 undefined입니다. */
   updater?: {
     getVersion: () => Promise<AppVersionDto>;

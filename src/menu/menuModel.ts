@@ -13,6 +13,8 @@
 export type AppMenuActionId =
   | "new-project"
   | "open-project"
+  | "open-room"
+  | "join-room"
   | "new-file"
   | "save"
   | "save-as"
@@ -64,6 +66,9 @@ export const menuSections: MenuSectionModel[] = [
     entries: [
       { kind: "item", id: "new-project", label: "새 프로젝트 만들기", accelerator: "CmdOrCtrl+Shift+N" },
       { kind: "item", id: "open-project", label: "프로젝트 열기…", accelerator: "CmdOrCtrl+O" },
+      { kind: "separator" },
+      { kind: "item", id: "open-room", label: "방 열기 (내 폴더 공유)…", electronOnly: true },
+      { kind: "item", id: "join-room", label: "방 입장 (방 코드로 접속)…", electronOnly: true },
       { kind: "separator" },
       { kind: "item", id: "new-file", label: "새 파일", accelerator: "CmdOrCtrl+N" },
       { kind: "item", id: "save", label: "저장", accelerator: "CmdOrCtrl+S" },

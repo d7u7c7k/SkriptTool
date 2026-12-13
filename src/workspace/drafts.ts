@@ -38,7 +38,7 @@ export const MAX_DRAFTS_PER_PROJECT = 40;
 export const DRAFT_DEBOUNCE_MS = 1200;
 
 export type DraftProjectLike = {
-  kind: "memory" | "browser" | "electron";
+  kind: "memory" | "browser" | "electron" | "room";
   root: { name: string; path: string };
 };
 
