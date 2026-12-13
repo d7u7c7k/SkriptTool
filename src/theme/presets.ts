@@ -18,7 +18,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#212833",
       text: "#e6edf3",
       muted: "#8b98a9",
-      accent: "#6ea8fe"
+      accent: "#6ea8fe",
+      selection: "#3f6fb5"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -35,7 +36,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#2b3035",
       text: "#e8ecef",
       muted: "#9099a2",
-      accent: "#a78bfa"
+      accent: "#a78bfa",
+      selection: "#6a5aa8"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -52,7 +54,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#26322a",
       text: "#e3ece5",
       muted: "#8ba193",
-      accent: "#7bd88f"
+      accent: "#7bd88f",
+      selection: "#3f7a52"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -69,7 +72,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#e2e6ec",
       text: "#1b2430",
       muted: "#697687",
-      accent: "#2563eb"
+      accent: "#2563eb",
+      selection: "#9dc0f0"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -86,7 +90,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#e8dcc4",
       text: "#3b3327",
       muted: "#8b7f6c",
-      accent: "#e07b39"
+      accent: "#e07b39",
+      selection: "#f0b27a"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -103,7 +108,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#17293d",
       text: "#dbe7f3",
       muted: "#7d92a8",
-      accent: "#ffd75e"
+      accent: "#ffd75e",
+      selection: "#8a7326"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -120,7 +126,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#25302a",
       text: "#dcecd9",
       muted: "#8fa694",
-      accent: "#c9a06a"
+      accent: "#c9a06a",
+      selection: "#6f5a3c"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -137,7 +144,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#f0dde3",
       text: "#3c2a30",
       muted: "#8d737c",
-      accent: "#d96a93"
+      accent: "#d96a93",
+      selection: "#e8a7bf"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -154,7 +162,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#352435",
       text: "#f3e6e2",
       muted: "#b09299",
-      accent: "#ff8a5b"
+      accent: "#ff8a5b",
+      selection: "#b4563a"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   },
@@ -171,7 +180,8 @@ export const themePresets: ThemeDefinition[] = [
       border: "#2a2a2a",
       text: "#e8e8e8",
       muted: "#9a9a9a",
-      accent: "#cfcfcf"
+      accent: "#cfcfcf",
+      selection: "#5a5a5a"
     },
     editor: { fontFamily: mono, fontSize: 14, lineHeight: 23 }
   }

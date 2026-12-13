@@ -110,6 +110,39 @@ export function replacementStartColumn(
 
 export type CompletionMode = "variable" | "option" | "snippet";
 
+/**
+ * `:` 를 친 직후 자동완성을 띄우지 말아야 하는지 판단합니다.
+ *
+ * `on join:` · `command /상점:` · `if ...:` · `else:` · `loop ...:` 처럼 **블록을 여는** `:` 뒤에서
+ * 자동완성 목록이 떠 있으면 Enter 가 줄바꿈 대신 후보 삽입이 되어 다음 줄로 넘어가지 않습니다.
+ * 그래서 이런 `:` 뒤에서는 자동으로 뜨지 않게 막습니다.
+ *
+ * 예외: `function` 선언 줄은 매개변수 타입(`p: player`)·반환형(`:: boolean`)을 적어야 하므로
+ * 괄호 안의 `:` 나 `::` 뒤에서는 그대로 후보를 보여 줍니다.
+ */
+export function suppressCompletionAfterColon(linePrefix: string): boolean {
+  const text = String(linePrefix ?? "");
+  if (!/:\s*$/.test(text)) {
+    return false;
+  }
+  // `::` 는 함수 반환형 표기라 타입 후보가 필요합니다.
+  if (/::\s*$/.test(text)) {
+    return false;
+  }
+  const typed = text.replace(/^\s+/, "");
+  // function 선언 줄(매개변수 타입·반환형)은 예외
+  if (/^function\b/i.test(typed)) {
+    return false;
+  }
+  // 괄호가 아직 닫히지 않은 줄(함수 인자·조건 괄호 안)도 타입 힌트가 필요합니다.
+  const opens = (typed.match(/\(/g) ?? []).length;
+  const closes = (typed.match(/\)/g) ?? []).length;
+  if (opens > closes) {
+    return false;
+  }
+  return true;
+}
+
 /** 줄 앞부분만 보고 지금 어떤 종류의 후보를 보여 줄지 정합니다. */
 export function completionMode(linePrefix: string): CompletionMode {
   const brace = /\{[^{}]*$/.exec(linePrefix);

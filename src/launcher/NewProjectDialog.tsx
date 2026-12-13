@@ -198,8 +198,8 @@ export function NewProjectDialog({ open, canPickLocation, defaultName, onClose, 
                         <code>main.sk</code>, <code>.skripttool.json</code>을 저장합니다.
                       </small>
                       <small className="np-hint plugins">
-                        {PLUGINS_FOLDER_HINT} — 서버의 <code>plugins</code> 폴더를 고르면 하위 폴더를 만들지 않고{" "}
-                        <code>plugins/Skript/scripts</code> 의 .sk 를 그대로 엽니다.
+                        {PLUGINS_FOLDER_HINT} — 서버 폴더나 <code>plugins</code> 폴더를 고르면 하위 폴더를 만들지 않고{" "}
+                        <code>plugins/Skript/scripts</code> 의 .sk 를 그대로 열며, RCON 과 애드온을 자동으로 맞춥니다.
                       </small>
                       {looksLikePluginsFolder(parentPath) && (
                         <div className="np-notice">

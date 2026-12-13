@@ -193,7 +193,7 @@ export function FileTree({
 
       <div className="sidebar-foot">
         <span className={`mode-dot ${workspace.kind}`} />
-        {workspace.kind === "electron" && <span>{layoutSummary(workspace.layout)} · 편집한 파일은 서버로 바로 저장됩니다</span>}
+        {workspace.kind === "electron" && <span>{layoutSummary(workspace.layout)} · 저장하면 서버 scripts 로 바로 저장됩니다</span>}
         {workspace.kind === "browser" && <span>브라우저 폴더 연결</span>}
         {workspace.kind === "memory" && <span>예제 워크스페이스 · 새로고침하면 초기화</span>}
       </div>

@@ -35,7 +35,9 @@ const colorFields: Array<{ key: keyof ThemeColors; label: string }> = [
   { key: "accent", label: "강조색" },
   { key: "text", label: "텍스트" },
   { key: "muted", label: "보조 텍스트" },
-  { key: "border", label: "구분선" }
+  { key: "border", label: "구분선" },
+  // 마우스로 드래그했을 때 칠해지는 색 (Monaco 에디터 + 일반 텍스트 모두)
+  { key: "selection", label: "드래그 선택 색" }
 ];
 
 function safeColor(value: string): string {
@@ -234,6 +236,10 @@ export function SettingsPanel({
                 </label>
               ))}
             </div>
+            <p className="theme-selection-hint">
+              <strong>드래그 선택 색</strong>은 에디터에서 글자를 마우스로 끌어 선택할 때 칠해지는 색입니다. 바꾸면 에디터와
+              설명 글에 즉시 적용됩니다.
+            </p>
 
             <div className="settings-row two">
               <label className="field">

@@ -1,5 +1,6 @@
 import { BookOpen, ChevronRight, Keyboard, LifeBuoy, Palette, ShieldCheck, Sparkles, X } from "lucide-react";
 import { formatCombo, type ShortcutBinding } from "../settings/shortcuts";
+import { RichText } from "./RichText";
 
 type Props = {
   open: boolean;
@@ -17,17 +18,17 @@ const DIAGNOSTIC_GUIDE = [
   {
     tone: "error",
     title: "빨간줄 · 문법 오류",
-    body: "이대로 서버에 올리면 스크립트가 로드되지 않습니다. 콜론·따옴표·들여쓰기부터 확인하세요."
+    body: "이대로 올리면 **스크립트가 로드되지 않습니다**. 콜론·따옴표·들여쓰기부터 보세요."
   },
   {
     tone: "warning",
     title: "노란줄 · 버전 안내",
-    body: "지금은 실행되지만, 선택한 MC/Skript 버전과 맞지 않는 표기입니다. 진단을 열면 대체 표기를 알려 줍니다."
+    body: "지금은 실행되지만 **선택한 버전과 맞지 않는 표기**입니다. 진단이 대체 표기를 알려 줍니다."
   },
   {
     tone: "tip",
     title: "파란 힌트 · 배우기",
-    body: "틀린 것은 아니지만 더 안전하거나 빠른 방법이 있습니다. 읽어 두면 실력이 늘어납니다."
+    body: "틀린 건 아니지만 **더 안전하거나 빠른 방법**이 있습니다."
   }
 ];
 
@@ -35,21 +36,26 @@ const TROUBLESHOOTING = [
   {
     question: "파일이 사이드바에 안 보여요",
     answer:
-      "파일 목록 위쪽의 새로고침 버튼을 누르거나, 시작 화면의 '프로젝트 열기'로 scripts 폴더를 다시 고르세요. 서버의 plugins 폴더를 골라도 scripts 폴더를 찾아 줍니다."
+      "파일 목록 위 **새로고침**을 누르거나, 시작 화면 **'프로젝트 열기'**로 폴더를 다시 고르세요. 마크 서버 폴더(구동기)나 plugins 폴더를 골라도 `plugins/Skript/scripts` 를 찾아 줍니다."
+  },
+  {
+    question: "리로드(RCON)는 어떻게 준비하나요",
+    answer:
+      "서버 폴더를 열면 `server.properties` 의 RCON 을 **자동으로 켜고** 비밀번호를 앱에 저장합니다. 서버를 **한 번 재시작**하면 리로드가 바로 됩니다."
   },
   {
     question: "저장이 안 돼요",
-    answer: "저장 위치 없이 만든 '메모리 프로젝트'는 창을 닫으면 사라집니다. 새 프로젝트에서 폴더를 고르면 .sk 파일로 저장됩니다."
+    answer: "저장 위치 없이 만든 **메모리 프로젝트**는 창을 닫으면 사라집니다. 새 프로젝트에서 폴더를 고르면 `.sk` 로 저장됩니다."
   },
   {
     question: "리로드가 실패해요",
     answer:
-      "아래쪽 상태줄의 '🔄 RCON'을 누르면 설정 창이 열립니다. server.properties의 rcon.host·port·password를 넣고 '연결 테스트'를 눌러 보세요."
+      "상태줄의 **🔄 RCON** 을 누르면 설정 창이 열립니다. `rcon.host` · `rcon.port` · `rcon.password` 를 넣고 **연결 테스트**를 눌러 보세요."
   },
   {
     question: "버전을 바꾸고 싶어요",
     answer:
-      "상단 가운데의 'MC … · Skript …' 버튼을 누르면 환경 메뉴가 열립니다. 바꾸면 자동완성과 진단이 그 버전 기준으로 바로 다시 계산됩니다."
+      "상단 가운데 **MC … · Skript …** 버튼을 누르면 환경 메뉴가 열립니다. 바꾸면 자동완성·진단이 그 버전 기준으로 **즉시** 다시 계산됩니다."
   }
 ];
 
@@ -128,6 +134,13 @@ export function HelpDialog({ open, onClose, appVersion, bindings, versions, onOp
                 <span>목록을 직접 띄웁니다. 지금 자리에서 쓸 수 있는 문법만 나옵니다. (macOS도 Ctrl)</span>
               </li>
               <li>
+                <kbd>:</kbd>
+                <span>
+                  블록을 여는 <code>:</code> 뒤에서는 목록이 뜨지 않아 <b>바로 줄바꿈</b>됩니다. 함수 매개변수
+                  <code>p: </code> 같은 곳은 예외로 목록이 뜹니다.
+                </span>
+              </li>
+              <li>
                 <kbd>{`{`}</kbd>
                 <span>변수 목록이 뜹니다. <code>{`{_이름}`}</code>은 지역, <code>{`{이름}`}</code>은 전역 변수입니다.</span>
               </li>
@@ -147,7 +160,7 @@ export function HelpDialog({ open, onClose, appVersion, bindings, versions, onOp
                   <span className="help-dot" />
                   <span>
                     <b>{item.title}</b>
-                    <em>{item.body}</em>
+                    <em><RichText text={item.body} codeClassName="sm" /></em>
                   </span>
                 </li>
               ))}
@@ -186,7 +199,7 @@ export function HelpDialog({ open, onClose, appVersion, bindings, versions, onOp
               {TROUBLESHOOTING.map((item) => (
                 <div key={item.question}>
                   <dt>{item.question}</dt>
-                  <dd>{item.answer}</dd>
+                  <dd><RichText text={item.answer} codeClassName="sm" /></dd>
                 </div>
               ))}
             </dl>

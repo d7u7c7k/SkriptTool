@@ -69,11 +69,40 @@ export function measureIndent(raw: string): number {
   return indent;
 }
 
+/** 주석을 지우고 앞뒤 공백을 없벤 코드 (CRLF 포함) */
+export function normalizeTutorialCode(code: string): string {
+  return String(code ?? "")
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n");
+}
+
+/**
+ * 블록 헤더 다음 줄(주석·빈 줄 포함)이 들여쓰였는지만 보는 검사.
+ * "이벤트를 열었다"처럼 구조만 확인하는 스텝에서, 주석 한 줄만 있는 학생도 통과시키기 위해 씁니다.
+ * (엔터를 짚어 줄바꿈만 하고 끝난 경우도 통과해야 다음 스텝으로 넘어갑니다)
+ */
+export function hasIndentedBodyLine(code: string, headerPattern: RegExp): boolean {
+  const rawLines = normalizeTutorialCode(code).split("\n");
+  const headerIndex = rawLines.findIndex(
+    (raw) => measureIndent(raw) === 0 && headerPattern.test(stripComment(raw).trim())
+  );
+  if (headerIndex < 0) {
+    return false;
+  }
+  for (let index = headerIndex + 1; index < rawLines.length; index += 1) {
+    const raw = rawLines[index];
+    if (!raw.trim()) {
+      continue;
+    }
+    return measureIndent(raw) > 0;
+  }
+  return false;
+}
+
 /** 주석과 빈 줄을 뺀 코드 줄 목록 */
 export function readLines(code: string): CodeLine[] {
   const result: CodeLine[] = [];
-  code
-    .replace(/\r\n?/g, "\n")
+  normalizeTutorialCode(code)
     .split("\n")
     .forEach((raw, index) => {
       const text = stripComment(raw).trim();

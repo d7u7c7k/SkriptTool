@@ -31,6 +31,8 @@ type WorkspaceSnapshotDto = {
 type OpenedProjectDto = WorkspaceSnapshotDto & {
   /** `.skripttool.json` 원문 (없으면 null) */
   config: string | null;
+  /** 서버 폴더(또는 plugins 폴더)를 열었을 때 자동으로 읽어 온 정보 */
+  server?: ServerConnectDto | null;
 };
 
 type CreatedFileDto = {
@@ -147,6 +149,23 @@ type PluginScanResultDto = {
   message: string;
 };
 
+/** 서버 폴더를 열 때 Electron이 자동으로 읽고 설정한 결과 */
+type ServerConnectDto = {
+  ok: boolean;
+  kind: "scripts" | "plugins" | "server";
+  serverDir: string | null;
+  pluginsRoot: string | null;
+  properties: { path: string; enableRcon: boolean; port: number; hasPassword: boolean } | null;
+  rcon: { host: string; port: number; hasPassword: boolean; autoConnected: boolean; message: string } | null;
+  versions: { minecraft: string | null; skript: string | null; minecraftSource: string | null; skriptSource: string | null };
+  plugins: Array<{ fileName: string; name: string; version: string; skriptAddon: boolean; error?: string }>;
+  /** 이번에 server.properties 를 고쳐 RCON 을 켰는지 */
+  autoConfigured: boolean;
+  /** 바꾸기 전 원본을 남긴 백업 파일 */
+  backupPath: string | null;
+  notes: string[];
+};
+
 type ServerRconInfoDto = {
   found: boolean;
   serverDir: string | null;
@@ -207,9 +226,11 @@ type SkriptApi = {
   plugins?: {
     scanAddons: (rootPath: string) => Promise<PluginScanResultDto>;
   };
-  /** server.properties 의 RCON 상태 확인 */
+  /** server.properties 의 RCON 상태 확인 · 자동 연결 */
   server?: {
     rconInfo: (rootPath: string) => Promise<ServerRconInfoDto>;
+    /** 서버 폴더를 다시 읽어 RCON·애드온·버전을 자동 연결합니다 */
+    autoConnect: (rootPath: string) => Promise<ServerConnectDto | null>;
   };
   /** 에디터 리로드 → RCON sk reload. 비밀번호는 main 이 userData 에서 읽습니다. */
   rcon?: {

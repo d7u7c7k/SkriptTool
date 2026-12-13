@@ -15,6 +15,8 @@ import type { Dirent } from "node:fs";
 import path from "node:path";
 import {
   detectScriptsLayout,
+  ensureServerRcon,
+  inspectServer,
   readServerProperties,
   readServerPropertiesPassword,
   scanPluginsForLayout,
@@ -309,13 +311,154 @@ async function layoutFor(rootPath: string, openedPath?: string | null): Promise<
   };
 }
 
+/** 서버 폴더로 열었을 때 자동으로 연결하는 정보 (렌더러 DTO 와 같은 모양) */
+type ServerConnectDto = {
+  ok: boolean;
+  kind: ScriptsLayout["kind"];
+  serverDir: string | null;
+  pluginsRoot: string | null;
+  properties: { path: string; enableRcon: boolean; port: number; hasPassword: boolean } | null;
+  rcon: { host: string; port: number; hasPassword: boolean; autoConnected: boolean; message: string } | null;
+  versions: { minecraft: string | null; skript: string | null; minecraftSource: string | null; skriptSource: string | null };
+  plugins: Array<{ fileName: string; name: string; version: string; skriptAddon: boolean; error?: string }>;
+  /** 이번에 server.properties 를 바꿔 RCON 을 켰는지 */
+  autoConfigured: boolean;
+  /** 바꾸기 전 원본을 남긴 백업 파일 (없으면 null) */
+  backupPath: string | null;
+  notes: string[];
+};
+
+/** 로컬 마크 서버는 늘 이 주소입니다. (원격 서버는 설정에서 직접) */
+const LOCAL_RCON_HOST = "127.0.0.1";
+
+/**
+ * 서버 폴더(또는 plugins 폴더)를 열 때 자동 연결.
+ *   1) server.properties 의 RCON 을 확인하고, 꺼져 있으면 켠다(주석·줄바꿈 보존, 원본 백업).
+ *   2) 그 비밀번호를 앱 데이터(safeStorage)에 저장해 리로드에 바로 쓸 수 있게 한다.
+ *   3) plugins/*.jar 를 읽어 애드온·버전 정보를 렌더러에 넘긴다(애드온 자동 추가는 렌더러가 판단).
+ * 비밀번호 값 자체는 렌더러로 보내지 않습니다.
+ */
+async function connectServerForLayout(layout: ScriptsLayout): Promise<ServerConnectDto | null> {
+  if (!layout.serverDir && !layout.pluginsRoot) {
+    return null;
+  }
+
+  let inspected;
+  try {
+    inspected = await inspectServer(layout);
+  } catch (error) {
+    return {
+      ok: false,
+      kind: layout.kind,
+      serverDir: layout.serverDir,
+      pluginsRoot: layout.pluginsRoot,
+      properties: null,
+      rcon: null,
+      versions: { minecraft: null, skript: null, minecraftSource: null, skriptSource: null },
+      plugins: [],
+      autoConfigured: false,
+      backupPath: null,
+      notes: [`서버 폴더를 읽지 못했습니다: ${errorMessage(error)}`]
+    };
+  }
+
+  const notes: string[] = [];
+  let properties = inspected.properties;
+  let autoConfigured = false;
+  let backupPath: string | null = null;
+
+  if (layout.serverDir) {
+    if (layout.kind === "server") {
+      // 서버 폴더(구동기)를 직접 골랐을 때만 server.properties 를 고칩니다.
+      // plugins 폴더만 고른 경우에는 남의 설정 파일을 바꾸지 않고 읽기만 합니다.
+      const ensured = await ensureServerRcon(layout.serverDir);
+      if (ensured.found) {
+        autoConfigured = ensured.changed;
+        backupPath = ensured.backupPath;
+        properties = {
+          path: ensured.path ?? layout.serverPropertiesPath ?? "",
+          enableRcon: ensured.enableRcon,
+          port: ensured.port,
+          hasPassword: ensured.hasPassword
+        };
+        if (ensured.message) {
+          notes.push(ensured.message);
+        }
+        if (ensured.password) {
+          try {
+            await saveRconSecret(LOCAL_RCON_HOST, ensured.port, ensured.password);
+          } catch (error) {
+            notes.push(`RCON 비밀번호를 앱 데이터에 저장하지 못했습니다: ${errorMessage(error)}`);
+          }
+        }
+      } else {
+        notes.push(ensured.message);
+      }
+    } else if (properties && properties.enableRcon && properties.hasPassword) {
+      // plugins 폴더만 열었을 때: 이미 켜 둔 비밀번호를 읽어 와 리로드에 바로 쓰게만 합니다.
+      const password = await readServerPropertiesPassword(layout.serverDir);
+      if (password) {
+        try {
+          await saveRconSecret(LOCAL_RCON_HOST, properties.port, password);
+          notes.push("plugins 폴더의 server.properties RCON 설정을 읽어 자동 연결했습니다. (파일은 바꾸지 않았습니다)");
+        } catch (error) {
+          notes.push(`RCON 비밀번호를 앱 데이터에 저장하지 못했습니다: ${errorMessage(error)}`);
+        }
+      }
+    }
+  }
+
+  let rcon: ServerConnectDto["rcon"] = null;
+  if (properties && properties.enableRcon && properties.hasPassword) {
+    const hasPassword = await hasRconSecret(LOCAL_RCON_HOST, properties.port);
+    rcon = {
+      host: LOCAL_RCON_HOST,
+      port: properties.port,
+      hasPassword,
+      autoConnected: hasPassword,
+      message: hasPassword
+        ? `RCON ${LOCAL_RCON_HOST}:${properties.port} 자동 연결됨`
+        : `RCON 주소는 ${LOCAL_RCON_HOST}:${properties.port} 이지만 비밀번호를 저장하지 못했습니다.`
+    };
+  }
+
+  if (!properties) {
+    notes.push(
+      layout.serverDir
+        ? "서버 폴더에서 server.properties 를 찾지 못했습니다. RCON 자동 연결은 server.properties 가 있을 때 됩니다."
+        : "plugins 폴더만 열어서 server.properties 는 확인하지 못했습니다. 서버 폴더(구동기)를 열면 RCON 까지 자동으로 맞춥니다."
+    );
+  }
+
+  return {
+    ok: true,
+    kind: layout.kind,
+    serverDir: layout.serverDir,
+    pluginsRoot: layout.pluginsRoot,
+    properties,
+    rcon,
+    versions: inspected.versions,
+    plugins: inspected.plugins.map((plugin) => ({
+      fileName: plugin.fileName,
+      name: plugin.name,
+      version: plugin.version,
+      skriptAddon: plugin.skriptAddon,
+      ...(plugin.error ? { error: plugin.error } : {})
+    })),
+    autoConfigured,
+    backupPath,
+    notes
+  };
+}
+
 /** 고른 폴더를 워크스페이스로 엽니다. (읽기·쓰기 허용 범위는 scriptsRoot 하나입니다) */
 async function openWorkspaceAt(selectedPath: string) {
   const layout = await detectScriptsLayout(selectedPath);
   allowedRoots.add(path.resolve(layout.scriptsRoot));
   try {
     const snap = await snapshot(layout.scriptsRoot, layout);
-    return { ...snap, config: await readConfigText(layout.scriptsRoot) };
+    const server = await connectServerForLayout(layout);
+    return { ...snap, config: await readConfigText(layout.scriptsRoot), server };
   } catch (error) {
     allowedRoots.delete(path.resolve(layout.scriptsRoot));
     throw error;
@@ -575,7 +718,7 @@ ipcMain.handle(
       }
       allowedRoots.add(scriptsRoot);
       const snap = await snapshot(scriptsRoot, layout);
-      return { ...snap, config: String(configText ?? ""), keptExisting: true };
+      return { ...snap, config: String(configText ?? ""), keptExisting: true, server: await connectServerForLayout(layout) };
     }
 
     const folder = sanitizeFolderName(String(folderName ?? ""));
@@ -615,7 +758,7 @@ ipcMain.handle(
 
 ipcMain.handle("project:open", async () => {
   const rootPath = await askOpenDirectory({
-    title: "스크립트 폴더 또는 서버 plugins 폴더 열기",
+    title: "스크립트 폴더 · 마크 서버 폴더(구동기) · plugins 폴더 열기",
     buttonLabel: "프로젝트 열기",
     properties: ["openDirectory"]
   });
@@ -704,8 +847,7 @@ ipcMain.handle("plugins:scanAddons", async (_event, rootPath: string) => {
 });
 
 /** 서버 폴더의 server.properties 에서 RCON 설정 상태를 읽습니다. */
-ipcMain.handle("server:rconInfo", async (_event, rootPath: string) => {
-  const layout = await layoutOfRoot(rootPath);
+ipcMain.handle("server:rconInfo", async (_event, rootPath: string) => {  const layout = await layoutOfRoot(rootPath);
   const read = await readServerProperties(layout.serverDir);
   if (!read) {
     return {
@@ -727,6 +869,15 @@ ipcMain.handle("server:rconInfo", async (_event, rootPath: string) => {
       ? "server.properties 에 RCON 이 켜져 있습니다."
       : "server.properties 에 RCON 이 꺼져 있습니다. enable-rcon=true 로 바꾸고 서버를 재시작해야 합니다."
   };
+});
+
+/**
+ * 서버 자동 연결을 다시 실행합니다. (이미 열린 프로젝트에서 server.properties 를 직접 고친 뒤
+ * "다시 연결"을 누를 때, 또는 프로젝트를 새로 연 뒤 렌더러가 한 번 더 확인할 때)
+ */
+ipcMain.handle("server:autoConnect", async (_event, rootPath: string) => {
+  const layout = await layoutOfRoot(rootPath);
+  return connectServerForLayout(layout);
 });
 
 /** 저장된 RCON 비밀번호가 있는지만 알려 줍니다. 값은 렌더러로 보내지 않습니다. */
@@ -845,7 +996,7 @@ ipcMain.handle("rcon:reload", async (_event, host: string, port: number, scriptP
 
 ipcMain.handle("workspace:openFolder", async () => {
   const rootPath = await askOpenDirectory({
-    title: "스크립트 폴더 또는 서버 plugins 폴더 열기",
+    title: "스크립트 폴더 · 마크 서버 폴더(구동기) · plugins 폴더 열기",
     properties: ["openDirectory", "createDirectory"]
   });
 
@@ -855,7 +1006,7 @@ ipcMain.handle("workspace:openFolder", async () => {
 
   const layout = await detectScriptsLayout(rootPath);
   allowedRoots.add(path.resolve(layout.scriptsRoot));
-  return snapshot(layout.scriptsRoot, layout);
+  return { ...(await snapshot(layout.scriptsRoot, layout)), server: await connectServerForLayout(layout) };
 });
 
 ipcMain.handle("workspace:refresh", async (_event, rootPath: string, openedPath?: string | null) => {

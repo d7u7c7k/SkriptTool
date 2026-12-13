@@ -17,9 +17,18 @@ import {
   completionMode,
   placeholderPlain,
   replacementStartColumn,
+  suppressCompletionAfterColon,
   type CompletionCandidate,
   type CompletionInput
 } from "../src/editor/completion/suggest";
+import { parseRichText, richTextPlain } from "../src/ui/inlineText";
+import { lineRolesFor } from "../src/tutorial/roles";
+import {
+  AUTO_RCON_NOTICE,
+  applyServerConnect,
+  mapDetectedMinecraft,
+  matchDetectedAddons
+} from "../src/workspace/serverConnect";
 import type { CompletionDocument } from "../src/editor/completion/symbols";
 import type { EnvironmentConfig } from "../src/catalog";
 import {
@@ -137,7 +146,7 @@ import { strToU8, zipSync } from "fflate";
 import { analyzeDiagnostics } from "../src/diagnostics/analyze";
 import { keywordSpecs, resolveKeyword } from "../src/editor/completion/keywords";
 import { analyzeSkript, buildFlow, describeTarget, rolesLegend } from "../src/inspector/analyzeFlow";
-import { buildMonacoTheme, selectionPalette } from "../src/theme/monacoTheme";
+import { buildMonacoTheme, hex8, monacoColor, sanitizeTheme, selectionPalette } from "../src/theme/monacoTheme";
 import { themePresets } from "../src/theme/presets";
 import {
   buildCommandScript,
@@ -1651,16 +1660,32 @@ section("16. 임시 자동저장·복구");
 // ── 17. 선택 영역 색 (v2.6 피드백 8) ────────────────────────────────────
 section("17. 선택 영역 색");
 {
-  const alphaOf = (value: string) => Number.parseFloat(value.split(",").pop()?.replace(")", "").trim() ?? "0");
+  /** `#rrggbbaa` 또는 `rgba(r, g, b, a)` 에서 알파만 꺼냅니다. */
+  const alphaOf = (value: string): number => {
+    const text = value.trim();
+    if (/^#[0-9a-fA-F]{8}$/.test(text)) {
+      return Number.parseInt(text.slice(7, 9), 16) / 255;
+    }
+    return Number.parseFloat(text.split(",").pop()?.replace(")", "").trim() ?? "0");
+  };
   const midnight = themePresets.find((preset) => preset.id === "midnight-dark")!;
   const beach = themePresets.find((preset) => preset.id === "beach-coast")!;
   const night = themePresets.find((preset) => preset.id === "night-sea")!;
 
   const palette = selectionPalette(midnight);
-  check("선택 배경이 rgba 반투명이다", palette.background.startsWith("rgba("), palette.background);
-  check("선택 강조가 0.14~0.20 수준이다", alphaOf(palette.background) >= 0.14 && alphaOf(palette.background) <= 0.2, palette.background);
+  check("선택 배경이 Monaco가 읽는 hex8 이다", /^#[0-9a-f]{8}$/.test(palette.background), palette.background);
+  check(
+    "선택 강조가 0.28~0.5 수준이다",
+    alphaOf(palette.background) >= 0.28 && alphaOf(palette.background) <= 0.5,
+    palette.background
+  );
   check("비활성 선택은 더 옅다", alphaOf(palette.inactive) < alphaOf(palette.background));
   check("테마가 다르면 선택 색도 다르다", selectionPalette(beach).background !== selectionPalette(night).background);
+  check(
+    "테마마다 드래그 선택 색(selection)이 hex로 정해져 있다",
+    themePresets.every((preset) => /^#[0-9a-fA-F]{6}$/.test(preset.colors.selection)),
+    themePresets.filter((preset) => !/^#[0-9a-fA-F]{6}$/.test(preset.colors.selection)).map((preset) => preset.id).join(",")
+  );
 
   const colors = buildMonacoTheme(midnight).colors!;
   const required = [
@@ -1679,12 +1704,39 @@ section("17. 선택 영역 색");
   check("빨간 선택 색이 남아 있지 않다", reds.length === 0, reds.join(", "));
   check("선택 강조 테두리를 두껍게 덧대지 않는다", colors["editor.selectionHighlightBorder"] === "#00000000");
 
+  // 원인 재발 방지: Monaco 테마 색은 hex 만 읽고, rgba 는 parseHex 실패로 빨강(#FF0000)이 됩니다.
+  const nonHex = Object.entries(colors).filter(([, value]) => !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(String(value)));
+  check(
+    "Monaco 테마 색이 모두 hex 표기다 (rgba 를 넣으면 빨강이 된다)",
+    nonHex.length === 0,
+    nonHex.map(([key, value]) => `${key}=${value}`).join(", ")
+  );
+  const pureRed = Object.entries(colors).filter(([, value]) => /^#ff0000/i.test(String(value)));
+  check("테마 색 어디에도 순수 빨강이 없다", pureRed.length === 0, pureRed.map(([key]) => key).join(", "));
+  check("rgba 는 hex8 로 바꿔 쓴다", monacoColor("rgba(1, 2, 3, 0.5)") === "#01020380", monacoColor("rgba(1, 2, 3, 0.5)"));
+  check("알 수 없는 색은 투명으로 둔다 (빨강 방지)", monacoColor("orange") === "#00000000", monacoColor("orange"));
+  check("hex8 에 알파를 붙인다", hex8("#3f6fb5", 0.5) === "#3f6fb580", hex8("#3f6fb5", 0.5));
+  check(
+    "예전 커스텀 테마(selection 없음)는 강조색에서 채운다",
+    (() => {
+      const legacy = { ...midnight, colors: { ...midnight.colors, selection: undefined as unknown as string } };
+      const safe = sanitizeTheme(legacy);
+      return /^#[0-9a-f]{6}$/.test(safe.colors.selection) && safe.colors.selection !== "#000000";
+    })()
+  );
+
   const lightColors = buildMonacoTheme(beach).colors!;
-  check("라이트 테마에서도 선택 색이 테마에서 나온다", lightColors["editor.selectionBackground"].startsWith("rgba("));
+  check("라이트 테마에서도 선택 색이 hex8 이다", /^#[0-9a-f]{8}$/.test(lightColors["editor.selectionBackground"]));
 
   const styles = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
   check("CSS 전역 ::selection도 테마 색을 쓴다", styles.includes("::selection") && styles.includes("var(--selection)"));
+  const settingsForSelection = fs.readFileSync(path.resolve(process.cwd(), "src/settings/SettingsPanel.tsx"), "utf8");
+  check(
+    "테마 설정에서 드래그 선택 색을 직접 바꿀 수 있다",
+    settingsForSelection.includes('key: "selection"') && settingsForSelection.includes("드래그 선택 색")
+  );
 }
+
 
 // ── 18. 테마 미리보기·새 프리셋 (v2.6 피드백 9) ─────────────────────────
 section("18. 테마 미리보기·새 프리셋");
@@ -3634,7 +3686,7 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.13.1이다", pkg.version === "2.13.1", pkg.version);
+  check("패키지 버전이 2.14.0이다", pkg.version === "2.14.0", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
@@ -4382,7 +4434,7 @@ section("36. 설치 파일 빌드 안내");
     scripts?: Record<string, string>;
     build?: { artifactName?: string; directories?: { output?: string } };
   };
-  check("package.json 버전이 2.13.1이다", pkgForDist.version === "2.13.1", String(pkgForDist.version));
+  check("package.json 버전이 2.14.0이다", pkgForDist.version === "2.14.0", String(pkgForDist.version));
   check(
     "`dist` 는 NSIS 설치 파일을 만든다",
     /electron-builder --win nsis/.test(pkgForDist.scripts?.dist ?? "")
@@ -4449,9 +4501,385 @@ section("37. GitHub 릴리스가 없을 때 업데이트 경고");
   check("수동 확인일 때만 notice 를 붙인다", updaterSource.includes("notice: true"));
   const stylesSource = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
   check("안내 배너(info) 스타일이 있다", stylesSource.includes(".update-banner.info"));
+
+}
+
+// ── 38. 서버 폴더 자동 연결 (v2.14) ──────────────────────────────────────
+async function runServerConnectVerification() {
+section("38. 서버 폴더 자동 연결");
+{
+  const { createRequire } = require("node:module") as typeof import("node:module");
+  const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+  type McServerModule = {
+    detectServerRoot: (
+      dir: string
+    ) => Promise<{ isServer: boolean; signals: string[]; pluginsRoot: string | null; propertiesPath: string | null }>;
+    detectScriptsLayout: (dir: string) => Promise<{
+      kind: "scripts" | "plugins" | "server";
+      scriptsRoot: string;
+      pluginsRoot: string | null;
+      serverDir: string | null;
+      note: string;
+    }>;
+    planRconProperties: (
+      text: string,
+      options?: { password?: string; port?: number }
+    ) => {
+      text: string;
+      changed: boolean;
+      enableRcon: boolean;
+      port: number;
+      password: string;
+      generatedPassword: boolean;
+      hasPasswordBefore: boolean;
+      replacedKeys: string[];
+      addedKeys: string[];
+    };
+    generateRconPassword: (length?: number) => string;
+    ensureServerRcon: (serverDir: string | null) => Promise<{
+      found: boolean;
+      path: string | null;
+      changed: boolean;
+      enableRcon: boolean;
+      port: number;
+      hasPassword: boolean;
+      password: string | null;
+      backupPath: string | null;
+      message: string;
+    }>;
+    detectServerVersions: (
+      serverDir: string | null,
+      plugins?: Array<{ fileName: string; name: string; version: string }>
+    ) => Promise<{ minecraft: string | null; skript: string | null; minecraftSource: string | null; skriptSource: string | null }>;
+    inspectServer: (layout: unknown) => Promise<{
+      serverDir: string | null;
+      pluginsRoot: string | null;
+      properties: { path: string; enableRcon: boolean; port: number; hasPassword: boolean } | null;
+      plugins: Array<{ fileName: string; name: string; version: string; skriptAddon: boolean }>;
+      versions: { minecraft: string | null; skript: string | null };
+    }>;
+  };
+
+  const mcServer = requireFromRoot(path.resolve(process.cwd(), "dist-electron/mcServer.cjs")) as McServerModule;
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "skripttool-server-"));
+  const writeText = (target: string, content: string) => {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, "utf8");
+  };
+  const makeJar = (target: string, pluginYml: string) => {
+    fs.writeFileSync(target, Buffer.from(zipSync({ "plugin.yml": strToU8(pluginYml) })));
+  };
+
+  // 38-1 서버 루트 감지 (start.bat + server.properties + plugins)
+  const serverDir = path.join(tempRoot, "my-server");
+  writeText(path.join(serverDir, "start.bat"), "java -Xmx4G -jar paper.jar\n");
+  writeText(path.join(serverDir, "server.properties"), "enable-rcon=false\nrcon.password=\n");
+  writeText(path.join(serverDir, "plugins", "Skript", "scripts", "shop.sk"), 'command /상점:\n  trigger:\n    send "hi" to player\n');
+  const root = await mcServer.detectServerRoot(serverDir);
+  check("start.bat 이 있으면 서버 루트로 본다", root.isServer, root.signals.join(", "));
+  check("서버 신호로 start.bat·server.properties 를 기록한다", root.signals.includes("start.bat") && root.signals.includes("server.properties"));
+  const layout = await mcServer.detectScriptsLayout(serverDir);
+  check("서버 폴더를 고르면 kind 가 server 다", layout.kind === "server", layout.kind);
+  check(
+    "스크립트 루트를 plugins/Skript/scripts 로 잡는다",
+    layout.scriptsRoot === path.join(serverDir, "plugins", "Skript", "scripts"),
+    layout.scriptsRoot
+  );
+
+  // plugins 폴더가 아직 없는 서버 폴더 (구동기만 있는 새 서버)
+  const freshServer = path.join(tempRoot, "fresh-server");
+  writeText(path.join(freshServer, "start.sh"), "#!/bin/sh\njava -jar server.jar\n");
+  writeText(path.join(freshServer, "server.properties"), "enable-rcon=false\n");
+  const freshLayout = await mcServer.detectScriptsLayout(freshServer);
+  check("plugins 폴더가 없어도 구동기가 있으면 서버 폴더다", freshLayout.kind === "server", freshLayout.kind);
+  check(
+    "plugins 가 없으면 만들 경로를 스크립트 루트로 알려 준다",
+    freshLayout.scriptsRoot === path.join(freshServer, "plugins", "Skript", "scripts") && freshLayout.pluginsRoot === null,
+    `${freshLayout.scriptsRoot} / ${freshLayout.pluginsRoot}`
+  );
+  check("안내 문구가 plugins 폴더가 없다고 말한다", freshLayout.note.includes("plugins"), freshLayout.note);
+
+  // 예전과 똑같이 scripts 폴더는 scripts 로
+  const plain = path.join(tempRoot, "scripts-project");
+  writeText(path.join(plain, "main.sk"), "# main\n");
+  const plainLayout = await mcServer.detectScriptsLayout(plain);
+  check("일반 scripts 폴더는 예전처럼 kind scripts 다", plainLayout.kind === "scripts", plainLayout.kind);
+
+  // 38-2 server.properties 갱신 (주석·줄 순서·줄바꿈 보존)
+  const original = [
+    "#Minecraft server properties",
+    "#Sun Dec 13 20:00:00 KST 2026",
+    "enable-rcon=false",
+    "motd=즐거운 서버",
+    "rcon.password=",
+    "level-name=world",
+    ""
+  ].join("\r\n");
+  const planned = mcServer.planRconProperties(original);
+  check("RCON 이 꺼져 있으면 바꾼다고 알린다", planned.changed && planned.enableRcon);
+  check("enable-rcon 을 true 로 바꾼다", planned.text.includes("enable-rcon=true"));
+  check("rcon.port 가 없으면 25575 를 넣는다", planned.addedKeys.includes("rcon.port") && planned.text.includes("rcon.port=25575"));
+  check("rcon.password 를 새로 만든다", planned.generatedPassword && planned.password.length >= 16, planned.password);
+  check("비밀번호는 영문·숫자만 쓴다", /^[A-Za-z0-9]+$/.test(planned.password), planned.password);
+  check("주석 줄을 그대로 둔다", planned.text.includes("#Minecraft server properties"));
+  check("다른 속성을 건드리지 않는다", planned.text.includes("motd=즐거운 서버") && planned.text.includes("level-name=world"));
+  check("CRLF 줄바꿈을 그대로 쓴다", planned.text.includes("\r\n") && !/[^\r]\n/.test(planned.text.split("rcon.port")[0]));
+  check("줄 순서를 유지한다", planned.text.indexOf("enable-rcon") > planned.text.indexOf("#Minecraft") && planned.text.indexOf("level-name") > planned.text.indexOf("rcon.password"));
+  check("바꾼 키를 기록한다", planned.replacedKeys.includes("enable-rcon") && planned.replacedKeys.includes("rcon.password"));
+
+  const already = mcServer.planRconProperties("enable-rcon=true\nrcon.port=25576\nrcon.password=keepme\n");
+  check("이미 켜져 있고 비밀번호가 있으면 그대로 둔다", !already.changed && already.text === "enable-rcon=true\nrcon.port=25576\nrcon.password=keepme\n");
+  check("이미 있는 비밀번호를 돌려준다", already.password === "keepme" && !already.generatedPassword);
+  check("이미 있는 포트를 쓴다", already.port === 25576, String(already.port));
+
+  const missingPassword = mcServer.planRconProperties("enable-rcon=true\nrcon.port=25575\nrcon.password=\n", { password: "fixed1234" });
+  check("켜져 있어도 비밀번호가 비면 채운다", missingPassword.changed && missingPassword.password === "fixed1234");
+  check("필요한 키만 바꾼다", missingPassword.replacedKeys.length === 1 && missingPassword.replacedKeys[0] === "rcon.password");
+
+  const generated = mcServer.generateRconPassword(24);
+  check("무작위 비밀번호는 길이가 맞고 매번 다르다", generated.length === 24 && mcServer.generateRconPassword(24) !== generated);
+
+  // 38-3 서버 폴더에 실제로 쓰기 (+ 백업)
+  const writeServer = path.join(tempRoot, "write-server");
+  writeText(path.join(writeServer, "server.properties"), original);
+  const ensured = await mcServer.ensureServerRcon(writeServer);
+  check("서버 폴더의 server.properties 를 고친다", ensured.changed && ensured.enableRcon && ensured.hasPassword);
+  check("백업 파일을 남긴다", Boolean(ensured.backupPath && fs.existsSync(ensured.backupPath)), String(ensured.backupPath));
+  check(
+    "백업은 바꾸기 전 내용 그대로다",
+    Boolean(ensured.backupPath) && fs.readFileSync(ensured.backupPath!, "utf8") === original
+  );
+  const written = fs.readFileSync(path.join(writeServer, "server.properties"), "utf8");
+  check("파일이 실제로 바뀌었다", written.includes("enable-rcon=true") && written.includes("rcon.password=" + ensured.password));
+  check("임시 파일이 남지 않는다", !fs.existsSync(path.join(writeServer, "server.properties.skripttool-tmp")));
+  const again = await mcServer.ensureServerRcon(writeServer);
+  check("두 번째에는 아무것도 바꾸지 않는다", !again.changed && again.password === ensured.password);
+  const none = await mcServer.ensureServerRcon(path.join(tempRoot, "no-properties"));
+  check("server.properties 가 없으면 조용히 실패를 알린다", !none.found && !none.changed && none.message.includes("server.properties"));
+
+  // 38-4 버전·애드온 읽기
+  writeText(path.join(serverDir, "version_history.json"), JSON.stringify({ currentVersion: "git-Paper-196 (MC: 1.21.4)" }));
+  writeText(path.join(serverDir, "logs", "latest.log"), "[20:00:00] [Server thread/INFO]: Starting minecraft server version 1.21.4\n");
+  makeJar(path.join(serverDir, "plugins", "SkBee-3.26.0.jar"), "name: SkBee\nversion: 3.26.0\ndepend:\n  - Skript\n");
+  makeJar(path.join(serverDir, "plugins", "skript-gui-1.4.0.jar"), "name: skript-gui\nversion: 1.4.0\ndepend:\n  - Skript\n");
+  makeJar(path.join(serverDir, "plugins", "Skript-2.17.2.jar"), "name: Skript\nversion: 2.17.2\n");
+  const inspection = await mcServer.inspectServer(layout);
+  check("서버 버전을 version_history.json 에서 읽는다", inspection.versions.minecraft === "1.21.4", String(inspection.versions.minecraft));
+  check("plugins 폴더의 jar 를 모두 읽는다", inspection.plugins.length === 3, String(inspection.plugins.length));
+  check("server.properties 상태를 함께 돌려준다", inspection.properties?.port === 25575);
+
+  const versionsFromJar = await mcServer.detectServerVersions(path.join(tempRoot, "jar-server"), []);
+  check("서버 폴더가 없으면 버전은 null 이다", versionsFromJar.minecraft === null);
+  const jarServer = path.join(tempRoot, "jar-server");
+  writeText(path.join(jarServer, "paper-1.21.5-100.jar"), "x");
+  const jarVersion = await mcServer.detectServerVersions(jarServer, []);
+  check("구동기 jar 이름에서도 MC 버전을 읽는다", jarVersion.minecraft === "1.21.5", String(jarVersion.minecraft));
+  const scriptVersion = await mcServer.detectServerVersions(serverDir, [
+    { fileName: "Skript-2.17.2.jar", name: "Skript", version: "2.17.2" }
+  ]);
+  check("Skript 플러그인 버전을 읽는다", scriptVersion.skript === "2.17.2", String(scriptVersion.skript));
+
+  // 38-5 순수 로직: 애드온 매칭 · 버전 맞춤 · 환경 반영
+  const detected = matchDetectedAddons([
+    { fileName: "SkBee-3.26.0.jar", name: "SkBee", version: "3.26.0" },
+    { fileName: "skript-gui-1.4.0.jar", name: "skript-gui", version: "1.4.0" },
+    { fileName: "Skript-2.17.2.jar", name: "Skript", version: "2.17.2" },
+    { fileName: "EssentialsX-2.21.0.jar", name: "Essentials" },
+    { fileName: "skript-db-2.0.0.jar" }
+  ]);
+  check("SkBee·skript-gui·skript-db 를 찾는다", ["skbee", "skript-gui", "skript-db"].every((id) => detected.some((item) => item.id === id)), detected.map((item) => item.id).join(", "));
+  check("Skript 본체는 애드온으로 넣지 않는다", !detected.some((item) => item.id.includes("skript") && item.name === "Skript"));
+  check("카탈로그에 없는 플러그인은 무시한다", !detected.some((item) => item.name === "Essentials"));
+  check("plugin.yml 이 없어도 jar 이름으로 찾는다", detected.some((item) => item.id === "skript-db"));
+
+  check("목록에 있는 MC 버전은 그대로 둔다", mapDetectedMinecraft("1.21.4").version === "1.21.4" && !mapDetectedMinecraft("1.21.4").mapped);
+  check("26.x 라인 표기도 그대로 둔다", mapDetectedMinecraft("26.5").version === "26.5" && !mapDetectedMinecraft("26.5").mapped);
+  const mapped = mapDetectedMinecraft("1.21.6");
+  check("목록 밖 버전은 가까운 아래 버전으로 맞춘다", mapped.version === "1.21.5" && mapped.mapped, String(mapped.version));
+  check("버전을 모르면 null 이다", mapDetectedMinecraft(null).version === null);
+
+  const baseEnvironment = { minecraftVersion: "1.21.4", skriptVersion: "2.17.2", addons: [] as string[] };
+  const applied = applyServerConnect(baseEnvironment, {
+    kind: "server",
+    autoConfigured: true,
+    backupPath: "C:/server/server.properties.skripttool-backup",
+    rcon: { host: "127.0.0.1", port: 25575, hasPassword: true, autoConnected: true },
+    versions: { minecraft: "1.21.4", skript: "2.17.2" },
+    plugins: [
+      { fileName: "SkBee-3.26.0.jar", name: "SkBee", version: "3.26.0" },
+      { fileName: "skript-gui-1.4.0.jar", name: "skript-gui", version: "1.4.0" }
+    ]
+  });
+  check("감지한 애드온을 프로젝트에 켠다", applied.added.length === 2 && applied.environment.addons.includes("skbee"), applied.added.join(","));
+  check("RCON 자동 연결 문구가 가장 먼저 온다", applied.notes[0] === AUTO_RCON_NOTICE, applied.notes[0]);
+  check(
+    "자동 설정 문구가 요청한 그대로다",
+    AUTO_RCON_NOTICE === "server.properties에 RCON을 자동 설정했습니다. 마크 서버를 한 번 재시작하면 리로드가 바로 동작합니다."
+  );
+  check("RCON 주소를 돌려준다", applied.rcon?.host === "127.0.0.1" && applied.rcon?.port === 25575);
+  check("백업 위치를 알려 준다", applied.notes.some((note) => note.includes("server.properties.skripttool-backup")));
+  const keptEnvironment = { ...baseEnvironment, addons: ["skquery"] };
+  const kept = applyServerConnect(keptEnvironment, { plugins: [] });
+  check("이미 켜 둔 애드온은 끄지 않는다", kept.environment.addons.includes("skquery") && kept.environment.addons.length === 1);
+  const older = applyServerConnect(
+    { minecraftVersion: "26.4", skriptVersion: "2.17.2", addons: [] },
+    { versions: { minecraft: "1.19.4", skript: null }, plugins: [{ fileName: "skript-db-2.0.0.jar" }] }
+  );
+  check("서버 버전에 맞춰 MC 를 바꾼다", older.environment.minecraftVersion === "1.19.4", older.environment.minecraftVersion);
+  check("새 버전에서 호환되지 않는 애드온은 이유와 함께 알린다", older.blocked.length === 1 && older.notes.some((note) => note.includes("넣지 않았습니다")));
+  check("감지 결과가 없으면 환경을 그대로 둔다", applyServerConnect(baseEnvironment, null).environment.addons.length === 0);
+
+  // 38-6 화면·프로세스 연결 (파일 수준)
+  const readSource38 = (relativePath: string): string => {
+    try {
+      return fs.readFileSync(path.resolve(process.cwd(), relativePath), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const mainSource38 = readSource38("electron/main.cts");
+  const preloadSource38 = readSource38("electron/preload.cts");
+  const appSource38 = readSource38("src/App.tsx");
+  const fileSystemSource38 = readSource38("src/workspace/fileSystem.ts");
+  const layoutSource38 = readSource38("src/workspace/layout.ts");
+  const launcherSource38 = readSource38("src/launcher/LauncherScreen.tsx");
+  check("main 이 서버 자동 연결을 열 때마다 실행한다", mainSource38.includes("connectServerForLayout") && mainSource38.includes("openWorkspaceAt"));
+  check("server.properties 를 실제로 고치는 함수를 부른다", mainSource38.includes("ensureServerRcon"));
+  check("비밀번호는 main 에서만 safeStorage 에 저장한다", mainSource38.includes("saveRconSecret(LOCAL_RCON_HOST"));
+  check("다시 연결 IPC 가 있다", mainSource38.includes('"server:autoConnect"'));
+  check("preload 가 server.autoConnect 를 노출한다", preloadSource38.includes("autoConnect"));
+  check("앱이 열 때 감지 결과를 환경에 반영한다", appSource38.includes("applyServerConnect") && appSource38.includes("setServerConnect"));
+  check("자동 연결 안내 배너를 띄운다", appSource38.includes("ServerConnectBanner"));
+  check("최근 프로젝트로 열 때도 서버 정보를 넘긴다", fileSystemSource38.includes("server: opened.server") || fileSystemSource38.includes("server: created.server"));
+  check("다시 연결 함수가 있다", fileSystemSource38.includes("reconnectWorkspaceServer"));
+  check("사이드바 배지가 서버 자동 연결을 알린다", layoutSource38.includes("자동 연결"));
+  check("런처가 서버 폴더 선택을 안내한다", launcherSource38.includes("마크 서버 폴더"));
+  check("서버 배너 스타일이 있다", readSource38("src/styles.css").includes(".server-banner"));
+}
+
+}
+
+// ── 39. `:` 뒤 자동완성 차단 (v2.14 실사용 버그) ──────────────────────────
+section("39. `:` 뒤 자동완성 차단");
+{
+  const blocked = [
+    "on join:",
+    "  on join: ",
+    "command /상점:",
+    "  trigger:",
+    "if event-slot is 0:",
+    "else:",
+    "else if event-slot is 1:",
+    "loop all players:",
+    "every 5 seconds:"
+  ];
+  const allowed = [
+    "function test(p: ",
+    "  function heal(p: player, amount: number) :: ",
+    "function check()::boolean:",
+    "send \"안녕\" to ",
+    "set {_x} to 1",
+    "if (",
+    "command /상점"
+  ];
+  const wrongAllowed = blocked.filter((line) => !suppressCompletionAfterColon(line));
+  const wrongBlocked = allowed.filter((line) => suppressCompletionAfterColon(line));
+  check(
+    "이벤트·명령어·조건·구조의 `:` 뒤에는 목록을 띄우지 않는다",
+    wrongAllowed.length === 0,
+    wrongAllowed.join(" | ")
+  );
+  check("함수 매개변수·반환형의 `:` 뒤에는 목록을 띄운다", wrongBlocked.length === 0, wrongBlocked.join(" | "));
+  check("`:` 가 없으면 막지 않는다", !suppressCompletionAfterColon("sen") && !suppressCompletionAfterColon(""));
+
+  const languageSource39 = fs.readFileSync(path.resolve(process.cwd(), "src/skriptLanguage.ts"), "utf8");
+  check("자동완성 공급자가 `:` 규칙을 쓴다", languageSource39.includes("suppressCompletionAfterColon(linePrefix)"));
+  check("Ctrl+Space(직접 호출)는 막지 않는다", languageSource39.includes("triggerKind.Invoke") && languageSource39.includes("invokedByUser"));
+  check("`:` 는 함수 예외 때문에 트리거 문자로 남긴다", /triggerCharacters: \["\{", "@", ":"\]/.test(languageSource39));
+  check(
+    "들여쓰기 규칙이 빈 줄에서 들여쓰기를 지우지 않는다",
+    !/decreaseIndentPattern: \/\^\\\\s\*\$\//.test(languageSource39) && languageSource39.includes("decreaseIndentPattern")
+  );
+}
+
+// ── 40. 튜토리얼 목표 코드 · 줄 역할 · 강조 (v2.14) ──────────────────────
+section("40. 튜토리얼 목표 코드 · 줄 역할 · 강조");
+{
+  /** 스텝 목표대로 정확히 쓴 코드 (마지막 줄에 줄바꿈 없음) */
+  const goalCode: Record<string, string> = {
+    "1-1": "on join:\n  # 환영 메시지 자리",
+    "1-2": 'on join:\n  send "&a환영합니다!" to player',
+    "2-1": 'command /상점:\n  trigger:\n    send "&6상점" to player',
+    "2-2": 'command /상점:\n  trigger:\n    open chest inventory with 3 rows named "상점" to player',
+    "2-3": 'on inventory click:\n  if name of event-inventory is "상점":\n    cancel event\n    if event-slot is 0:\n      if event-item is diamond:\n        send "&a샀습니다" to player',
+    "2-4": 'on inventory click:\n  if name of event-inventory is not "상점":\n    stop\n  cancel event\n  if event-slot is 0:\n    give 1 diamond to player\n  else if event-slot is 1:\n    give 1 emerald to player',
+    "3-1": "command /보상:\n  trigger:\n    give 1 diamond to player",
+    "3-2":
+      'command /보상:\n  trigger:\n    set {_now} to now\n    if difference between {_now} and {쿨다운::%player\'s uuid%} is less than 5 seconds:\n      stop\n    set {쿨다운::%player\'s uuid%} to {_now}\n    give 1 diamond to player'
+  };
+
+  const notPassing: string[] = [];
+  const newlineChanged: string[] = [];
+  const extraLineChanged: string[] = [];
+  for (const step of tutorialSteps) {
+    const code = goalCode[step.id];
+    if (!code) {
+      notPassing.push(`${step.id}(데이터 없음)`);
+      continue;
+    }
+    // 3줄짜리 목표는 정확히 3줄에서 통과해야 합니다. 4번째 줄을 더 쳐야 통과하면 버그입니다.
+    if (!step.validate(code).passed) {
+      notPassing.push(`${step.id}(${step.validate(code).checks.filter((item) => !item.ok).map((item) => item.id).join(",")})`);
+    }
+    if (!step.validate(code + "\n").passed) {
+      newlineChanged.push(step.id);
+    }
+    if (!step.validate(code + "\n  ").passed) {
+      extraLineChanged.push(step.id);
+    }
+  }
+  check("모든 스텝이 목표 코드만으로 즉시 통과한다 (4번째 줄 불필요)", notPassing.length === 0, notPassing.join(", "));
+  check("마지막 줄에 줄바꿈이 없어도 통과한다", newlineChanged.length === 0, newlineChanged.join(", "));
+  check("Enter로 생긴 빈 줄이 붙어도 결과가 같다", extraLineChanged.length === 0, extraLineChanged.join(", "));
+  check(
+    "블록 안에 주석 한 줄만 있어도 구조 스텝(1-1)은 통과한다",
+    tutorialSteps[0].validate("on join:\n  # 메모").passed
+  );
+  check(
+    "CRLF 로 저장된 코드도 같은 결과다",
+    tutorialSteps.every((step) => step.validate((goalCode[step.id] ?? "").replace(/\n/g, "\r\n")).passed)
+  );
+
+  const missingRoles = tutorialSteps.filter((step) => lineRolesFor(step.id).length === 0).map((step) => step.id);
+  check("모든 스텝에 '줄마다 하는 일'이 있다", missingRoles.length === 0, missingRoles.join(", "));
+  check(
+    "줄 역할은 코드와 설명이 모두 비어 있지 않다",
+    tutorialSteps.every((step) => lineRolesFor(step.id).every((item) => item.code.trim() && item.role.trim()))
+  );
+
+  const tokens = parseRichText("이벤트 뒤에는 **콜론(:)** 이 필요합니다. `on join:` 처럼.");
+  check("**굵게** 를 굵은 조각으로 나눈다", tokens.some((token) => token.type === "strong" && token.value === "콜론(:)"));
+  check("`코드` 를 코드 조각으로 나눈다", tokens.some((token) => token.type === "code" && token.value === "on join:"));
+  check("강조 표시를 걷어 내면 원문 글자다", richTextPlain("**굵게** 와 `코드`") === "굵게 와 코드");
+  check("짝이 맞지 않는 별표는 글자 그대로 둔다", richTextPlain("2 * 3 = 6") === "2 * 3 = 6");
+  check("줄바꿈을 토큰으로 나눈다", parseRichText("가\n나").some((token) => token.type === "break"));
+
+  const emphasizedSteps = tutorialSteps.filter((step) => step.concepts.some((text) => text.includes("**")));
+  check("모든 스텝 설명에 굵은 강조가 있다", emphasizedSteps.length === tutorialSteps.length, `${emphasizedSteps.length}/${tutorialSteps.length}`);
+  const longConcepts = tutorialSteps.flatMap((step) => step.concepts.filter((text) => richTextPlain(text).length > 90).map((text) => `${step.id}:${richTextPlain(text).slice(0, 12)}`));
+  check("개념 설명은 한 문장 안으로 짧다 (90자 이하)", longConcepts.length === 0, longConcepts.join(", "));
+
+  const tutorialSource40 = fs.readFileSync(path.resolve(process.cwd(), "src/tutorial/TutorialView.tsx"), "utf8");
+  check("튜토리얼 화면이 강조 렌더러를 쓴다", tutorialSource40.includes("RichText"));
+  check("튜토리얼 화면이 '줄마다 하는 일'을 보여 준다", tutorialSource40.includes("lineRolesFor(step.id)") && tutorialSource40.includes("줄마다 하는 일"));
+  const helpSource40 = fs.readFileSync(path.resolve(process.cwd(), "src/ui/HelpDialog.tsx"), "utf8");
+  check("도움말도 강조 렌더러를 쓴다", helpSource40.includes("RichText"));
+  const stylesSource40 = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+  check("강조·코드 칩 스타일이 있다", stylesSource40.includes(".rich-code") && stylesSource40.includes(".tutorial-roles"));
 }
 
 runServerVerification()
+  .then(runServerConnectVerification)
   .then(() => {
     console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
     if (failures > 0) {

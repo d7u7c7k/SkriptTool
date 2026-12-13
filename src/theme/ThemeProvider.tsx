@@ -91,7 +91,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.style.setProperty("--hover", hexToRgba(colors.text, theme.appearance === "light" ? 0.05 : 0.06));
     root.style.setProperty("--hover-strong", hexToRgba(colors.text, theme.appearance === "light" ? 0.09 : 0.1));
     root.style.setProperty("--shadow", `0 18px 40px ${hexToRgba(theme.appearance === "light" ? "#0f172a" : "#000000", 0.35)}`);
-    // 텍스트 선택 색도 테마에서 파생 (Monaco 밖 입력창·설명 글에도 적용)
+    // 텍스트 선택 색도 테마에서 파생 (Monaco 밖 입력창·설명 글에도 적용).
+    // 드래그 색은 테마의 selection 색에서 나오고, 커스텀 테마에서 직접 바꿀 수 있습니다.
     root.style.setProperty("--selection", selectionPalette(theme).background);
     root.style.setProperty("--editor-font", editor.fontFamily);
     root.style.setProperty("--editor-size", `${editor.fontSize}px`);
