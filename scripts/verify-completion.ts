@@ -237,6 +237,11 @@ import {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { RoomExternalBanner, RoomStatusBar } from "../src/room/RoomStatusBar";
+import { RoomHostDialog } from "../src/room/RoomHostDialog";
+import { RoomJoinDialog } from "../src/room/RoomJoinDialog";
+import { roomWorkspaceFromSnapshot } from "../src/workspace/fileSystem";
+import { isWorkspaceReadOnly } from "../src/workspace/types";
 
 const MAIN = `options:
   prefix: &6[서버]
@@ -3708,7 +3713,7 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.14.1이다", pkg.version === "2.14.1", pkg.version);
+  check("패키지 버전이 2.15.0이다", pkg.version === "2.15.0", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
@@ -4456,7 +4461,7 @@ section("36. 설치 파일 빌드 안내");
     scripts?: Record<string, string>;
     build?: { artifactName?: string; directories?: { output?: string } };
   };
-  check("package.json 버전이 2.14.1이다", pkgForDist.version === "2.14.1", String(pkgForDist.version));
+  check("package.json 버전이 2.15.0이다", pkgForDist.version === "2.15.0", String(pkgForDist.version));
   check(
     "`dist` 는 NSIS 설치 파일을 만든다",
     /electron-builder --win nsis/.test(pkgForDist.scripts?.dist ?? "")
@@ -5209,8 +5214,770 @@ section("43. 타이틀바 · 업데이트 팝업 렌더링");
   check("설치 준비 팝업에 재시작 설치 버튼이 있다", readyModal.includes("지금 재시작해서 설치") && readyModal.includes("설치 준비가 끝났어요"));
 }
 
+// ── 44. 원격 방 (v2.15 호스팅 · 입장) ────────────────────────────────────
+async function runRoomVerification() {
+  section("44. 원격 방 호스팅 · 입장");
+  {
+    const { createRequire } = require("node:module") as typeof import("node:module");
+    const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+    const fsp = require("node:fs/promises") as typeof import("node:fs/promises");
+    const Buffer_ = require("node:buffer").Buffer as typeof Buffer;
+
+    type AddressDto = { host: string; port: number; secure: boolean };
+    type CodeResult =
+      | { ok: true; payload: { v: number; h: string; p: number; s?: 1; r: string }; address: AddressDto }
+      | { ok: false; message: string };
+    type ProtocolModule = {
+      ROOM_CODE_PREFIX: string;
+      ROOM_MIN_PASSWORD: number;
+      encodeRoomCode: (payload: { v: number; h: string; p: number; s?: 1; r: string }) => string;
+      decodeRoomCode: (code: string, fallbackPort?: number) => CodeResult;
+      parseRoomAddress: (input: unknown, fallbackPort?: number) => { ok: true; address: AddressDto } | { ok: false; message: string };
+      formatRoomAddress: (address: AddressDto) => string;
+      hashRoomPassword: (password: string, salt?: string) => { salt: string; hash: string };
+      verifyRoomPassword: (password: string, stored: { salt: string; hash: string }) => boolean;
+      createRoomPassword: (length?: number) => string;
+      roomPasswordProblem: (password: unknown) => string | null;
+      normalizeRoomRelativePath: (input: unknown) => { ok: true; relativePath: string } | { ok: false; message: string };
+      resolveRoomPath: (
+        root: string,
+        relativePath: string
+      ) => Promise<{ ok: true; absolutePath: string; relativePath: string } | { ok: false; message: string }>;
+      isSkriptFileName: (name: string) => boolean;
+      AuthRateLimiter: new (
+        config?: { maxFailures?: number; windowMs?: number; lockMs?: number },
+        now?: () => number
+      ) => {
+        check: (key: string) => { blocked: boolean; retryAfterSec: number };
+        recordFailure: (key: string) => void;
+        recordSuccess: (key: string) => void;
+        failureCount: (key: string) => number;
+      };
+    };
+
+    type ParticipantDto = {
+      id: string;
+      nickname: string;
+      permission: "write" | "read";
+      joinedAt: string;
+      lastSeen: string;
+      isHost: boolean;
+    };
+    type HostStateDto = {
+      running: boolean;
+      roomId: string;
+      roomName: string;
+      rootPath: string;
+      rootName: string;
+      port: number | null;
+      lanAddresses: string[];
+      address: string | null;
+      publicAddress: string | null;
+      secure: boolean;
+      code: string;
+      password: string;
+      defaultPermission: "write" | "read";
+      nickname: string;
+      participants: ParticipantDto[];
+      startedAt: string;
+    };
+    type RoomHostInstance = {
+      start: () => Promise<HostStateDto>;
+      stop: () => Promise<void>;
+      state: () => HostStateDto;
+      setPublicAddress: (address: string | null) => { ok: boolean; message: string; state: HostStateDto };
+      setParticipantPermission: (id: string, permission: "write" | "read") => { ok: boolean; message: string };
+      kick: (id: string) => { ok: boolean; message: string };
+      participants: () => ParticipantDto[];
+      notifyFileChange: (absolutePath: string, type: string) => void;
+      onEvent: (listener: (event: RoomEventLike) => void) => () => void;
+      onStateChange: (listener: (state: HostStateDto) => void) => () => void;
+      running: boolean;
+      root: string;
+    };
+    type HostModule = {
+      RoomHostServer: new (options: {
+        root: string;
+        roomName?: string;
+        password?: string;
+        nickname?: string;
+        defaultPermission?: "write" | "read";
+        port?: number;
+        publicAddress?: string | null;
+        maxFailures?: number;
+        lockMs?: number;
+        now?: () => number;
+      }) => RoomHostInstance;
+    };
+
+    type JoinResult =
+      | {
+          ok: true;
+          room: { id: string; name: string; rootName: string };
+          self: { id: string; nickname: string; permission: "write" | "read"; joinedAt: string };
+          entries: string[];
+          config: string | null;
+          participants: ParticipantDto[];
+          address: AddressDto;
+          code: string;
+        }
+      | { ok: false; message: string };
+    type RoomEventLike = {
+      seq: number;
+      type: string;
+      at: string;
+      by?: string;
+      nickname?: string;
+      path?: string;
+      from?: string;
+      to?: string;
+      permission?: "write" | "read";
+      participants?: ParticipantDto[];
+      message?: string;
+    };
+    type RoomClientInstance = {
+      join: (input: { code: string; password: string; nickname: string }) => Promise<JoinResult>;
+      snapshot: () => Promise<{
+        room: { id: string; name: string; rootName: string };
+        self: { id: string; nickname: string; permission: "write" | "read"; joinedAt: string };
+        entries: string[];
+        config: string | null;
+        participants: ParticipantDto[];
+      }>;
+      readFile: (relativePath: string) => Promise<{ content: string; mtime: string | null }>;
+      writeFile: (relativePath: string, content: string) => Promise<void>;
+      createFile: (relativePath: string, content: string) => Promise<void>;
+      createFolder: (relativePath: string) => Promise<void>;
+      rename: (from: string, to: string) => Promise<void>;
+      remove: (relativePath: string) => Promise<void>;
+      leave: () => Promise<void>;
+      startWatching: (onEvent: (event: RoomEventLike) => void, onDrop: (message: string) => void) => () => void;
+      connected: boolean;
+      session: { id: string; nickname: string; permission: "write" | "read" } | null;
+      state: () => { connected: boolean; roomId: string | null; roomName: string; nickname: string; permission: "write" | "read" };
+    };
+    type ClientModule = {
+      RoomClient: new () => RoomClientInstance;
+      pingRoom: (code: string) => Promise<{ ok: boolean; message?: string; room?: { id: string; name: string; rootName: string } }>;
+    };
+
+    const protocol = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomProtocol.cjs")) as ProtocolModule;
+    const hostModule = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomHost.cjs")) as HostModule;
+    const clientModule = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomClient.cjs")) as ClientModule;
+
+    const tempRoots: string[] = [];
+    const openHosts: RoomHostInstance[] = [];
+    const openClients: RoomClientInstance[] = [];
+
+    const makeRoot = async (files: Record<string, string>): Promise<string> => {
+      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "skripttool-room-"));
+      tempRoots.push(dir);
+      for (const [relative, content] of Object.entries(files)) {
+        const target = path.join(dir, relative);
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        await fsp.writeFile(target, content, "utf8");
+      }
+      return dir;
+    };
+    const waitFor = async (predicate: () => boolean, timeoutMs = 4000): Promise<boolean> => {
+      const startedAt = Date.now();
+      while (Date.now() - startedAt < timeoutMs) {
+        if (predicate()) {
+          return true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return predicate();
+    };
+    const newClient = (): RoomClientInstance => {
+      const client = new clientModule.RoomClient();
+      openClients.push(client);
+      return client;
+    };
+    const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+    try {
+      /* ── 방 코드 ── */
+      const code = protocol.encodeRoomCode({ v: 1, h: "192.168.0.12", p: 47800, r: "abcd1234" });
+      check("방 코드는 SKR- 로 시작한다", code.startsWith(protocol.ROOM_CODE_PREFIX), code);
+      const decoded = protocol.decodeRoomCode(code);
+      check(
+        "방 코드를 다시 읽으면 주소·포트·방 id 가 그대로다",
+        decoded.ok &&
+          decoded.payload.h === "192.168.0.12" &&
+          decoded.payload.p === 47800 &&
+          decoded.payload.r === "abcd1234" &&
+          decoded.address.host === "192.168.0.12" &&
+          decoded.address.secure === false
+      );
+      const codeBody = Buffer_.from(code.slice(protocol.ROOM_CODE_PREFIX.length), "base64url").toString("utf8");
+      check("방 코드에는 비밀번호가 들어가지 않는다", !/password|passwd|secret/i.test(codeBody), codeBody);
+      const pasted = `  ${code.slice(0, 18)}\n ${code.slice(18)}  `;
+      check("채팅에서 복사한 줄바꿈·공백이 섞여도 읽는다", protocol.decodeRoomCode(pasted).ok);
+      const secureCode = protocol.decodeRoomCode(
+        protocol.encodeRoomCode({ v: 1, h: "abc.trycloudflare.com", p: 443, s: 1, r: "x1" })
+      );
+      check(
+        "터널(https) 코드는 보안 주소로 읽고 기본 포트는 생략해 표시한다",
+        secureCode.ok && secureCode.address.secure && protocol.formatRoomAddress(secureCode.address) === "https://abc.trycloudflare.com"
+      );
+      check(
+        "깨진 코드는 이유와 함께 거절한다",
+        !protocol.decodeRoomCode("SKR-!!!!").ok && !protocol.decodeRoomCode("192.168.0.12:99999").ok && !protocol.decodeRoomCode("not an address").ok
+      );
+      const badPort = protocol.decodeRoomCode(
+        `${protocol.ROOM_CODE_PREFIX}${Buffer_.from(JSON.stringify({ v: 1, h: "10.0.0.5", p: 99999, r: "" }), "utf8").toString("base64url")}`
+      );
+      check("포트가 범위를 벗어난 코드는 거절한다", !badPort.ok);
+      const addressOnly = protocol.decodeRoomCode("192.168.0.12:47801");
+      check(
+        "주소만 붙여 넣어도 입장 코드로 읽는다(방 id 없음)",
+        addressOnly.ok && addressOnly.address.port === 47801 && addressOnly.payload.r === ""
+      );
+      check(
+        "주소 해석: https URL 은 보안, 공백·다른 스킴은 거절",
+        protocol.parseRoomAddress("https://abc.trycloudflare.com").ok &&
+          !protocol.parseRoomAddress("has space.com").ok &&
+          !protocol.parseRoomAddress("ftp://1.2.3.4").ok
+      );
+
+      /* ── 비밀번호 · 연속 실패 잠금 ── */
+      const hashed = protocol.hashRoomPassword("secret123", "fixedsalt");
+      check("비밀번호는 salt 로 해시해 비교한다", hashed.salt === "fixedsalt" && hashed.hash.length === 64 && !hashed.hash.includes("secret"));
+      check(
+        "맞는 비밀번호만 통과한다",
+        protocol.verifyRoomPassword("secret123", hashed) && !protocol.verifyRoomPassword("secret124", hashed)
+      );
+      check(
+        "salt 가 다르면 같은 비밀번호도 다른 해시가 된다",
+        protocol.hashRoomPassword("secret123", "a").hash !== protocol.hashRoomPassword("secret123", "b").hash
+      );
+      check(
+        "비밀번호 규칙: 4자 미만은 거절",
+        protocol.roomPasswordProblem("abc") !== null && protocol.roomPasswordProblem("abcd") === null
+      );
+      const generated = protocol.createRoomPassword(10);
+      check(
+        "자동 비밀번호는 요청한 길이이고 헷갈리는 글자(0·O·1·I·l)가 없다",
+        generated.length === 10 && !/[01OIl]/.test(generated),
+        generated
+      );
+
+      let clock = 1_000_000;
+      const limiter = new protocol.AuthRateLimiter({ maxFailures: 3, windowMs: 60_000, lockMs: 5_000 }, () => clock);
+      limiter.recordFailure("1.2.3.4");
+      limiter.recordFailure("1.2.3.4");
+      check("2번 틀린 것만으로는 아직 막지 않는다", limiter.check("1.2.3.4").blocked === false);
+      limiter.recordFailure("1.2.3.4");
+      const locked = limiter.check("1.2.3.4");
+      check("3번 틀리면 잠기고 남은 시간을 알려 준다", locked.blocked && locked.retryAfterSec === 5, JSON.stringify(locked));
+      clock += 6_000;
+      check("잠금 시간이 지나면 다시 시도할 수 있다", limiter.check("1.2.3.4").blocked === false);
+      limiter.recordSuccess("1.2.3.4");
+      check("입장 성공은 실패 기록을 지운다", limiter.failureCount("1.2.3.4") === 0);
+
+      /* ── 경로 안전장치 ── */
+      check(
+        "`..` 경로는 거절한다",
+        !protocol.normalizeRoomRelativePath("../secret.sk").ok &&
+          !protocol.normalizeRoomRelativePath("a/../../b.sk").ok &&
+          !protocol.normalizeRoomRelativePath("..").ok
+      );
+      check(
+        "절대 경로·드라이브 문자는 거절한다",
+        !protocol.normalizeRoomRelativePath("/etc/passwd").ok && !protocol.normalizeRoomRelativePath("C:\\Windows\\x.sk").ok
+      );
+      const backslash = protocol.normalizeRoomRelativePath("gui\\shop.sk");
+      check("역슬래시 경로는 / 로 통일한다", backslash.ok && backslash.relativePath === "gui/shop.sk");
+      check(
+        "`.` 조각·NUL 문자·마침표로 끝나는 이름은 거절한다",
+        !protocol.normalizeRoomRelativePath("a/./b.sk").ok &&
+          !protocol.normalizeRoomRelativePath("a\0b.sk").ok &&
+          !protocol.normalizeRoomRelativePath("gui./shop.sk").ok
+      );
+      check(".sk 만 파일로 인정한다", protocol.isSkriptFileName("a.sk") && !protocol.isSkriptFileName("a.txt"));
+
+      const rootA = await makeRoot({ "main.sk": "on join:\n" });
+      check("방 안 파일 경로는 통과한다", (await protocol.resolveRoomPath(rootA, "main.sk")).ok);
+      check("방 밖으로 나가는 경로는 실제 경로 검사에서도 막는다", !(await protocol.resolveRoomPath(rootA, "../outside.sk")).ok);
+
+      const outsideDir = await fsp.mkdtemp(path.join(os.tmpdir(), "skripttool-outside-"));
+      tempRoots.push(outsideDir);
+      await fsp.writeFile(path.join(outsideDir, "secret.sk"), "# 밖의 비밀 파일\n", "utf8");
+      let symlinkCreated = false;
+      try {
+        await fsp.symlink(outsideDir, path.join(rootA, "link"), "dir");
+        symlinkCreated = true;
+      } catch {
+        symlinkCreated = false;
+      }
+      if (symlinkCreated) {
+        const throughLink = await protocol.resolveRoomPath(rootA, "link/secret.sk");
+        check("심볼릭 링크로 방 밖을 가리키는 경로도 막는다", !throughLink.ok, JSON.stringify(throughLink));
+      } else {
+        check("(이 환경은 심볼릭 링크를 만들 수 없어 경로 규칙으로 대체 확인)", !protocol.normalizeRoomRelativePath("../x").ok);
+      }
+
+      /* ── 호스트 ↔ 참가자 실제 통신 ── */
+      const sharedRoot = await makeRoot({
+        "main.sk": "on join:\n\tsend \"hi\" to player\n",
+        "gui/shop.sk": "command /shop:\n",
+        ".skripttool.json": JSON.stringify({ name: "room-test" })
+      });
+      const host = new hostModule.RoomHostServer({
+        root: sharedRoot,
+        roomName: "테스트 방",
+        password: "secret123",
+        nickname: "방장",
+        port: 47831
+      });
+      openHosts.push(host);
+      const hostState = await host.start();
+      check(
+        "방을 열면 운영 상태·비밀번호·내부 IP 주소가 준비된다",
+        hostState.running && hostState.password === "secret123" && (hostState.port ?? 0) > 0 && (hostState.lanAddresses.length > 0 || hostState.address !== null),
+        JSON.stringify({ port: hostState.port, lan: hostState.lanAddresses, address: hostState.address })
+      );
+      const applied = host.setPublicAddress(`127.0.0.1:${hostState.port}`);
+      check(
+        "외부 주소를 넣으면 방 코드가 그 주소로 새로 만들어진다",
+        applied.ok && protocol.decodeRoomCode(applied.state.code).ok && (protocol.decodeRoomCode(applied.state.code) as { ok: true; address: AddressDto }).address.host === "127.0.0.1"
+      );
+      const roomCode = applied.state.code;
+      const pinged = await clientModule.pingRoom(roomCode);
+      check("입장 전에 방 이름을 미리 확인할 수 있다(ping)", pinged.ok && pinged.room?.name === "테스트 방", JSON.stringify(pinged));
+
+      const guest = newClient();
+      const wrongPassword = await guest.join({ code: roomCode, password: "wrong-password", nickname: "몰래" });
+      check("비밀번호가 틀리면 남은 시도와 함께 거절한다", !wrongPassword.ok && /남은 시도/.test(wrongPassword.message), JSON.stringify(wrongPassword));
+      const joined = await guest.join({ code: roomCode, password: "secret123", nickname: "정우" });
+      check(
+        "방 코드+비밀번호로 입장하고 공유 파일 목록을 받는다",
+        joined.ok && joined.entries.includes("main.sk") && joined.entries.includes("gui/shop.sk"),
+        JSON.stringify(joined)
+      );
+      check(
+        "입장하면 방 이름·내 닉네임·권한을 알려 준다",
+        joined.ok && joined.room.name === "테스트 방" && joined.self.nickname === "정우" && joined.self.permission === "write"
+      );
+      check(
+        "참가자 입장을 방장 화면(참가자 목록)에 알린다",
+        host.participants().some((participant) => participant.nickname === "정우") && host.participants()[0].isHost
+      );
+
+      const hostSeen: RoomEventLike[] = [];
+      host.onEvent((event) => hostSeen.push(event));
+      const read = await guest.readFile("main.sk");
+      check("참가자가 방 파일을 읽는다", read.content.includes("send \"hi\""), read.content);
+      await guest.writeFile("main.sk", "on join:\n\tbroadcast \"hi\"\n");
+      check(
+        "참가자 저장이 방장 폴더 파일에 바로 반영된다",
+        (await fsp.readFile(path.join(sharedRoot, "main.sk"), "utf8")).includes("broadcast \"hi\"")
+      );
+      await waitFor(() => hostSeen.some((event) => event.type === "file-changed" && event.path === "main.sk" && event.by));
+      check(
+        "참가자가 저장하면 방장 화면(앱)에도 알림이 간다",
+        hostSeen.some((event) => event.type === "file-changed" && event.path === "main.sk" && Boolean(event.by)),
+        JSON.stringify(hostSeen.map((event) => `${event.type}:${event.path ?? ""}`))
+      );
+      await guest.createFile("new.sk", "# new\n");
+      check("새 파일을 만들면 방장 폴더에 생긴다", (await fsp.readdir(sharedRoot)).includes("new.sk"));
+      await guest.createFolder("sub");
+      check("새 폴더를 만들 수 있다", (await fsp.stat(path.join(sharedRoot, "sub"))).isDirectory());
+      await guest.rename("new.sk", "renamed.sk");
+      const afterRename = await fsp.readdir(sharedRoot);
+      check("이름 바꾸기가 방장 폴더에 반영된다", afterRename.includes("renamed.sk") && !afterRename.includes("new.sk"));
+      await guest.remove("renamed.sk");
+      check("삭제가 방장 폴더에 반영된다", !(await fsp.readdir(sharedRoot)).includes("renamed.sk"));
+
+      let escapeMessage = "";
+      try {
+        await guest.writeFile("../escape.sk", "x");
+      } catch (error) {
+        escapeMessage = errorMessage(error);
+      }
+      check("API 로도 방 밖 경로에는 쓸 수 없다", /상위 폴더|방 폴더 밖/.test(escapeMessage), escapeMessage);
+      let nonSkMessage = "";
+      try {
+        await guest.readFile(".skripttool.json");
+      } catch (error) {
+        nonSkMessage = errorMessage(error);
+      }
+      check(".sk 가 아닌 파일은 열지 않는다", /\.sk 파일만/.test(nonSkMessage), nonSkMessage);
+
+      /* ── 권한 · 실시간 알림 ── */
+      const friend = newClient();
+      const friendJoined = await friend.join({ code: roomCode, password: "secret123", nickname: "친구" });
+      const friendId = friendJoined.ok ? friendJoined.self.id : "";
+      host.setParticipantPermission(friendId, "read");
+      let readOnlyMessage = "";
+      try {
+        await friend.writeFile("main.sk", "no");
+      } catch (error) {
+        readOnlyMessage = errorMessage(error);
+      }
+      check("읽기 전용 참가자는 저장이 막힌다", /읽기 전용/.test(readOnlyMessage), readOnlyMessage);
+      check("읽기 전용이어도 읽기는 된다", (await friend.readFile("main.sk")).content.includes("broadcast"));
+
+      const received: RoomEventLike[] = [];
+      let friendDropped = "";
+      const stopFriendWatch = friend.startWatching(
+        (event) => received.push(event),
+        (message) => {
+          friendDropped = message;
+        }
+      );
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      await guest.writeFile("main.sk", "on join:\n\tbroadcast \"changed\"\n");
+      await waitFor(() => received.some((event) => event.type === "file-changed" && event.path === "main.sk"));
+      check(
+        "다른 참가자의 저장이 실시간 알림으로 온다",
+        received.some((event) => event.type === "file-changed" && event.path === "main.sk"),
+        JSON.stringify(received.map((event) => event.type))
+      );
+
+      const self = newClient();
+      await self.join({ code: roomCode, password: "secret123", nickname: "나" });
+      const selfEvents: string[] = [];
+      const stopSelfWatch = self.startWatching(
+        (event) => selfEvents.push(`${event.type}:${event.path ?? ""}`),
+        () => undefined
+      );
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      await self.writeFile("main.sk", "on join:\n\tbroadcast \"self\"\n");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      check("내가 저장한 것은 나에게 다시 알리지 않는다", !selfEvents.some((event) => event.startsWith("file-changed")), selfEvents.join(", "));
+      stopSelfWatch();
+
+      host.setParticipantPermission(friendId, "write");
+      await waitFor(() => received.some((event) => event.type === "permission" && event.permission === "write"));
+      check(
+        "방장의 권한 변경이 그 참가자에게 알림으로 간다",
+        received.some((event) => event.type === "permission" && event.permission === "write")
+      );
+      let writeAfterGrant = "";
+      try {
+        await friend.writeFile("main.sk", "on join:\n\tbroadcast \"friend\"\n");
+      } catch (error) {
+        writeAfterGrant = errorMessage(error);
+      }
+      check("편집 권한을 받으면 다시 저장할 수 있다", writeAfterGrant === "", writeAfterGrant);
+
+      host.kick(friendId);
+      await waitFor(() => friendDropped !== "");
+      check("내보내면 그 참가자 연결이 끊기고 이유를 알려 준다", /내보냈/.test(friendDropped), friendDropped);
+      check(
+        "내보낸 참가자는 참가자 목록에서 빠진다",
+        !host.participants().some((participant) => participant.nickname === "친구")
+      );
+      stopFriendWatch();
+
+      /* ── 연속 실패 잠금 (실제 서버) ── */
+      const limitRoot = await makeRoot({ "main.sk": "on join:\n" });
+      let serverClock = 5_000_000;
+      const limitHost = new hostModule.RoomHostServer({
+        root: limitRoot,
+        password: "limitpass",
+        maxFailures: 3,
+        lockMs: 60_000,
+        now: () => serverClock,
+        port: 47832
+      });
+      openHosts.push(limitHost);
+      const limitState = await limitHost.start();
+      limitHost.setPublicAddress(`127.0.0.1:${limitState.port}`);
+      const limitCode = limitHost.state().code;
+      const attempts: string[] = [];
+      for (let index = 0; index < 4; index += 1) {
+        const attempt = await newClient().join({ code: limitCode, password: "wrongpass", nickname: "해커" });
+        attempts.push(attempt.ok ? "ok" : attempt.message);
+      }
+      check("비밀번호를 연속으로 틀리면 서버가 잠시 잠근다", /잠시 뒤에|초 뒤에/.test(attempts[3]), attempts.join(" | "));
+      serverClock += 61_000;
+      const afterUnlock = await newClient().join({ code: limitCode, password: "limitpass", nickname: "정상" });
+      check("잠금 시간이 지나면 맞는 비밀번호로 입장된다", afterUnlock.ok);
+      await limitHost.stop();
+
+      /* ── 방 닫기 · 옛 코드 ── */
+      const closer = newClient();
+      await closer.join({ code: roomCode, password: "secret123", nickname: "마지막" });
+      let closedMessage = "";
+      closer.startWatching(
+        () => undefined,
+        (message) => {
+          closedMessage = message;
+        }
+      );
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await host.stop();
+      await waitFor(() => closedMessage !== "");
+      check("방을 닫으면 참가자에게 이유를 알려 준다", /닫았습니다/.test(closedMessage), closedMessage);
+      check("방을 닫으면 서버가 내려간다", host.running === false);
+
+      const reopened = new hostModule.RoomHostServer({ root: sharedRoot, password: "secret123", port: 47833 });
+      openHosts.push(reopened);
+      const reopenedState = await reopened.start();
+      reopened.setPublicAddress(`127.0.0.1:${reopenedState.port}`);
+      const currentCode = protocol.decodeRoomCode(reopened.state().code);
+      const staleCode = currentCode.ok ? protocol.encodeRoomCode({ ...currentCode.payload, r: "oldroom1" }) : roomCode;
+      const stale = await newClient().join({ code: staleCode, password: "secret123", nickname: "옛코드" });
+      check("방을 다시 열면 옛 코드(다른 방 id)로는 들어올 수 없다", !stale.ok && /지난 방/.test(stale.message), JSON.stringify(stale));
+      await reopened.stop();
+
+      let missingMessage = "";
+      const missing = new hostModule.RoomHostServer({ root: path.join(sharedRoot, "없는폴더") });
+      try {
+        await missing.start();
+      } catch (error) {
+        missingMessage = errorMessage(error);
+      }
+      check("없는 폴더로는 방을 열지 않는다", /찾을 수 없습니다/.test(missingMessage), missingMessage);
+    } finally {
+      for (const client of openClients) {
+        await client.leave().catch(() => undefined);
+      }
+      for (const host of openHosts) {
+        await host.stop().catch(() => undefined);
+      }
+      for (const dir of tempRoots) {
+        await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+  }
+
+  /* ── 앱 배선 · 화면 ── */
+  const mainSource = fs.readFileSync(path.resolve(process.cwd(), "electron/main.cts"), "utf8");
+  const preloadSource = fs.readFileSync(path.resolve(process.cwd(), "electron/preload.cts"), "utf8");
+  const hostSource = fs.readFileSync(path.resolve(process.cwd(), "electron/roomHost.cts"), "utf8");
+  const appSource = fs.readFileSync(path.resolve(process.cwd(), "src/App.tsx"), "utf8");
+  const treeSource = fs.readFileSync(path.resolve(process.cwd(), "src/workspace/FileTree.tsx"), "utf8");
+  const launcherSource = fs.readFileSync(path.resolve(process.cwd(), "src/launcher/LauncherScreen.tsx"), "utf8");
+  const stylesSource = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+
+  check(
+    "main 이 방 열기·입장·파일 IPC 를 모두 연결한다",
+    [
+      "room:hostStart",
+      "room:hostStop",
+      "room:hostPermission",
+      "room:hostKick",
+      "room:join",
+      "room:leave",
+      "room:readFile",
+      "room:writeFile",
+      "room:createFile",
+      "room:createFolder",
+      "room:rename",
+      "room:delete"
+    ].every((channel) => mainSource.includes(`"${channel}"`))
+  );
+  check(
+    "preload 가 방 API(입장·파일·실시간 알림)를 렌더러에 노출한다",
+    preloadSource.includes("room: {") &&
+      preloadSource.includes("join:") &&
+      preloadSource.includes("onEvent:") &&
+      preloadSource.includes("onHostState:")
+  );
+  check(
+    "참가자의 변경을 방장 앱 화면으로도 넘긴다(hostRoom)",
+    mainSource.includes("host.onEvent(") && mainSource.includes("hostRoom: true") && mainSource.includes("roomRoot: host.root")
+  );
+  check(
+    "방장이 저장한 파일도 참가자에게 알린다(notifyRoomHost)",
+    mainSource.includes("function notifyRoomHost") && mainSource.includes('notifyRoomHost(resolved, "file-changed")')
+  );
+  check(
+    "참가자의 읽기 전용 저장은 main 에서도 한 번 더 막는다",
+    mainSource.includes("function requireGuestWrite") && mainSource.includes("읽기 전용 권한입니다")
+  );
+  check(
+    "호스트 서버에는 RCON 통로가 없다",
+    !/rcon/i.test(hostSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")),
+    "주석을 뺀 본문에 rcon 이 없어야 합니다"
+  );
+  check(
+    "앱이 방 상태 바와 열기·입장 모달을 그린다",
+    appSource.includes("<RoomStatusBar") && appSource.includes("<RoomHostDialog") && appSource.includes("<RoomJoinDialog")
+  );
+  check(
+    "앱이 읽기 전용 권한이면 저장·만들기·리로드를 잠근다",
+    appSource.includes("isWorkspaceReadOnly") &&
+      appSource.includes("readOnly={readOnly}") &&
+      appSource.includes('workspace.kind === "room" ? undefined : () => void handleReload("file")')
+  );
+  check(
+    "파일 트리에 새 폴더·이름 바꾸기·삭제가 있다",
+    treeSource.includes("onCreateFolder") && treeSource.includes("onRenameFile") && treeSource.includes("onDeleteFile")
+  );
+  check(
+    "시작 화면에 방 열기·방 입장이 있다",
+    launcherSource.includes("방 열기") && launcherSource.includes("방 입장") && launcherSource.includes("roomAvailable")
+  );
+  check("방 상태 바 스타일이 있다", stylesSource.includes(".room-strip") && stylesSource.includes(".room-dialog"));
+
+  const hostStrip = renderToStaticMarkup(
+    React.createElement(RoomStatusBar, {
+      hostState: {
+        running: true,
+        roomId: "r1",
+        roomName: "테스트 방",
+        rootPath: "C:\\scripts",
+        rootName: "scripts",
+        port: 47800,
+        lanAddresses: ["http://192.168.0.12:47800"],
+        address: "http://192.168.0.12:47800",
+        publicAddress: null,
+        secure: false,
+        code: "SKR-abc",
+        password: "ABCD2345",
+        defaultPermission: "write",
+        nickname: "방장",
+        participants: [
+          { id: "host", nickname: "방장", permission: "write", joinedAt: new Date().toISOString(), lastSeen: new Date().toISOString(), isHost: true },
+          { id: "s1", nickname: "정우", permission: "read", joinedAt: new Date().toISOString(), lastSeen: new Date().toISOString(), isHost: false }
+        ],
+        startedAt: new Date().toISOString()
+      },
+      guestState: null,
+      onOpenHost: () => undefined,
+      onLeave: () => undefined
+    })
+  );
+  check(
+    "방장 상태 바에 방 운영 중·참가자 수·코드/비번 보기가 나온다",
+    hostStrip.includes("방 운영 중") && hostStrip.includes("1명 접속") && hostStrip.includes("코드·비번 보기")
+  );
+
+  const guestStrip = renderToStaticMarkup(
+    React.createElement(RoomStatusBar, {
+      hostState: null,
+      guestState: {
+        roomId: "r1",
+        roomName: "테스트 방",
+        rootName: "scripts",
+        code: "SKR-abc",
+        address: "http://192.168.0.12:47800",
+        nickname: "정우",
+        permission: "read",
+        selfId: "s1",
+        entries: ["main.sk"],
+        config: null,
+        participants: []
+      },
+      onOpenHost: () => undefined,
+      onLeave: () => undefined
+    })
+  );
+  check(
+    "참가자 상태 바에 접속 중·닉네임·권한·저장 잠김·나가기가 나온다",
+    guestStrip.includes("원격 방 접속 중") &&
+      guestStrip.includes("정우 · 읽기 전용") &&
+      guestStrip.includes("저장 잠김") &&
+      guestStrip.includes("나가기")
+  );
+
+  const externalBanner = renderToStaticMarkup(
+    React.createElement(RoomExternalBanner, {
+      change: { name: "main.sk", by: "친구", at: new Date().toISOString() },
+      onReload: () => undefined,
+      onDismiss: () => undefined
+    })
+  );
+  check(
+    "편집 중인 파일을 다른 참가자가 저장하면 새로고침/내 편집 유지 선택지를 준다",
+    externalBanner.includes("main.sk") && externalBanner.includes("새로고침") && externalBanner.includes("내 편집 유지")
+  );
+
+  const joinDialog = renderToStaticMarkup(
+    React.createElement(RoomJoinDialog, {
+      open: true,
+      canJoin: true,
+      onClose: () => undefined,
+      onJoin: async () => ({ ok: false, message: "테스트" }),
+      onJoined: () => undefined
+    })
+  );
+  check(
+    "방 입장 모달에 방 코드·비밀번호·닉네임 칸이 있다",
+    joinDialog.includes("방 코드") && joinDialog.includes("방 비밀번호") && joinDialog.includes("내 닉네임")
+  );
+
+  const runningDialog = renderToStaticMarkup(
+    React.createElement(RoomHostDialog, {
+      open: true,
+      hostState: {
+        running: true,
+        roomId: "r1",
+        roomName: "테스트 방",
+        rootPath: "C:\\scripts",
+        rootName: "scripts",
+        port: 47800,
+        lanAddresses: ["http://192.168.0.12:47800"],
+        address: "http://192.168.0.12:47800",
+        publicAddress: null,
+        secure: false,
+        code: "SKR-abc",
+        password: "ABCD2345",
+        defaultPermission: "write",
+        nickname: "방장",
+        participants: [
+          { id: "host", nickname: "방장", permission: "write", joinedAt: new Date().toISOString(), lastSeen: new Date().toISOString(), isHost: true },
+          { id: "s1", nickname: "정우", permission: "read", joinedAt: new Date().toISOString(), lastSeen: new Date().toISOString(), isHost: false }
+        ],
+        startedAt: new Date().toISOString()
+      },
+      currentProject: null,
+      onClose: () => undefined,
+      onStart: async () => ({ ok: true }),
+      onStop: async () => undefined,
+      onSetPublicAddress: async () => undefined,
+      onSetPermission: async () => undefined,
+      onKick: async () => undefined,
+      onStatus: () => undefined
+    })
+  );
+  check(
+    "방 운영 중 모달에 초대 문구 복사·참가자 권한·내보내기·방 닫기가 있다",
+    runningDialog.includes("초대 문구 복사") &&
+      runningDialog.includes("내보내기") &&
+      runningDialog.includes("방 닫기") &&
+      runningDialog.includes("읽기 전용")
+  );
+
+  const roomState = roomWorkspaceFromSnapshot({
+    roomId: "r1",
+    roomName: "테스트 방",
+    rootName: "scripts",
+    code: "SKR-abc",
+    address: "http://192.168.0.12:47800",
+    nickname: "정우",
+    permission: "read",
+    selfId: "s1",
+    entries: ["main.sk", "gui/shop.sk"],
+    config: null,
+    participants: []
+  });
+  check(
+    "방 스냅샷이 파일 트리·권한을 워크스페이스로 만든다",
+    roomState.kind === "room" &&
+      roomState.tree.length === 2 &&
+      roomState.tree[0].kind === "folder" &&
+      roomState.tree[1].kind === "file" &&
+      roomState.root.path === "room://r1" &&
+      roomState.room?.permission === "read"
+  );
+  check(
+    "읽기 전용 방은 저장이 잠긴 것으로 판정한다",
+    isWorkspaceReadOnly(roomState) &&
+      !isWorkspaceReadOnly({ ...roomState, room: { ...roomState.room!, permission: "write" } })
+  );
+}
+
+
 runServerVerification()
-  .then(runServerConnectVerification)  .then(() => {
+  .then(runServerConnectVerification)
+  .then(runRoomVerification)
+  .then(() => {
     console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
     if (failures > 0) {
       process.exitCode = 1;

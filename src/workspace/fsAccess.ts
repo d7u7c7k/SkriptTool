@@ -16,6 +16,8 @@ export type DirectoryHandleLike = {
   values: () => AsyncIterableIterator<FileHandleLike | DirectoryHandleLike>;
   getDirectoryHandle: (name: string, options?: { create?: boolean }) => Promise<DirectoryHandleLike>;
   getFileHandle: (name: string, options?: { create?: boolean }) => Promise<FileHandleLike>;
+  /** 파일·빈 폴더 지우기 (v2.15 파일 트리) */
+  removeEntry: (name: string, options?: { recursive?: boolean }) => Promise<void>;
 };
 
 type PickerWindow = Window & {

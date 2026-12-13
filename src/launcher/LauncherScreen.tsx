@@ -1,4 +1,4 @@
-import { BookOpen, ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, HelpCircle, LifeBuoy, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
+import { BookOpen, ChevronRight, Clock, FilePlus2, FolderOpen, GraduationCap, HelpCircle, LifeBuoy, LogIn, RadioTower, RefreshCw, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { relativeTime } from "../project/recents";
 import type { RecentProject } from "../project/types";
 import type { ErrorNotice } from "../lib/errors";
@@ -14,6 +14,13 @@ type Props = {
   onDismissError: () => void;
   onNewProject: () => void;
   onOpenProject: () => void;
+  /** 원격 방 열기(A컴 호스팅) · 방 입장(B·C컴) (v2.15) */
+  onOpenRoom: () => void;
+  onJoinRoom: () => void;
+  /** 데스크톱 앱에서만 원격 방을 쓸 수 있습니다. */
+  roomAvailable: boolean;
+  hosting: boolean;
+  guestInRoom: boolean;
   onOpenRecent: (recent: RecentProject) => void;
   onRemoveRecent: (id: string) => void;
   onBrowseExample: () => void;
@@ -39,6 +46,11 @@ export function LauncherScreen({
   onDismissError,
   onNewProject,
   onOpenProject,
+  onOpenRoom,
+  onJoinRoom,
+  roomAvailable,
+  hosting,
+  guestInRoom,
   onOpenRecent,
   onRemoveRecent,
   onBrowseExample,
@@ -111,8 +123,29 @@ export function LauncherScreen({
               <ChevronRight size={16} className="launcher-action-arrow" />
             </button>
 
-            <button className="launcher-action" onClick={onOpenTutorial} disabled={busy}>
-              <span className="launcher-action-icon tutorial">
+            <button className="launcher-action" onClick={onOpenRoom} disabled={busy || !roomAvailable}>
+              <span className="launcher-action-icon room">
+                <RadioTower size={18} />
+              </span>
+              <span className="launcher-action-text">
+                <strong>방 열기{hosting ? " · 운영 중" : ""}</strong>
+                <small>내 컴퓨터 폴더를 방으로 열고 방 코드·비밀번호를 친구에게 보냅니다 (A컴)</small>
+              </span>
+              <ChevronRight size={16} className="launcher-action-arrow" />
+            </button>
+
+            <button className="launcher-action" onClick={onJoinRoom} disabled={busy || !roomAvailable}>
+              <span className="launcher-action-icon join">
+                <LogIn size={18} />
+              </span>
+              <span className="launcher-action-text">
+                <strong>방 입장{guestInRoom ? " · 접속 중" : ""}</strong>
+                <small>방장에게 받은 방 코드와 비밀번호로 같은 폴더에서 작업합니다 (B·C컴)</small>
+              </span>
+              <ChevronRight size={16} className="launcher-action-arrow" />
+            </button>
+
+            <button className="launcher-action" onClick={onOpenTutorial} disabled={busy}>              <span className="launcher-action-icon tutorial">
                 <GraduationCap size={18} />
               </span>
               <span className="launcher-action-text">
@@ -137,6 +170,9 @@ export function LauncherScreen({
           <button className="launcher-link" onClick={onBrowseExample} disabled={busy}>
             <Sparkles size={13} /> 예제 워크스페이스로 둘러보기
           </button>
+          {!roomAvailable && (
+            <p className="launcher-room-note">원격 방(공유·입장)은 설치형 데스크톱 앱에서만 쓸 수 있어요.</p>
+          )}
         </section>
 
         <aside className="launcher-recent">

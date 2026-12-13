@@ -1,4 +1,24 @@
-export type WorkspaceKind = "memory" | "browser" | "electron";
+export type WorkspaceKind = "memory" | "browser" | "electron" | "room";
+
+/**
+ * 원격 방 워크스페이스 정보 (v2.15).
+ * 참가자(B·C컴)가 방에 들어왔을 때 파일·트리 동작은 모두 이 정보를 보고 판단합니다.
+ *  - permission "read" 면 저장·만들기·이름 바꾸기·삭제를 막습니다(호스트 서버도 한 번 더 막음).
+ *  - configText 는 호스트 폴더의 `.skripttool.json` 원문입니다(참가자는 고치지 않습니다).
+ */
+export type WorkspaceRoomInfo = {
+  roomId: string;
+  roomName: string;
+  rootName: string;
+  nickname: string;
+  permission: "write" | "read";
+  selfId: string;
+  code: string;
+  address: string | null;
+  /** 접속 중인 참가자 수 (방장 포함) */
+  participants: number;
+  configText: string | null;
+};
 
 /**
  * 워크스페이스 레이아웃.
@@ -53,7 +73,14 @@ export type WorkspaceSnapshot = {
 
 export type WorkspaceState = WorkspaceSnapshot & {
   kind: WorkspaceKind;
+  /** 원격 방 워크스페이스일 때만 채워집니다. */
+  room?: WorkspaceRoomInfo;
 };
+
+/** 방에서 읽기 전용인지 (저장·만들기·이름 바꾸기·삭제 불가) */
+export function isWorkspaceReadOnly(workspace: WorkspaceState | null | undefined): boolean {
+  return Boolean(workspace && workspace.kind === "room" && workspace.room?.permission === "read");
+}
 
 export type OpenTab = {
   path: string;

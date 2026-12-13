@@ -9,6 +9,12 @@ contextBridge.exposeInMainWorld("skriptApi", {
   writeFile: (filePath: string, content: string) => ipcRenderer.invoke("workspace:writeFile", filePath, content),
   createFile: (rootPath: string, relativePath: string, content: string) =>
     ipcRenderer.invoke("workspace:createFile", rootPath, relativePath, content),
+  createFolder: (rootPath: string, relativePath: string) =>
+    ipcRenderer.invoke("workspace:createFolder", rootPath, relativePath),
+  renameEntry: (rootPath: string, fromRelative: string, toRelative: string) =>
+    ipcRenderer.invoke("workspace:rename", rootPath, fromRelative, toRelative),
+  deleteEntry: (rootPath: string, relativePath: string) =>
+    ipcRenderer.invoke("workspace:delete", rootPath, relativePath),
   saveFileAs: (suggestedName: string, content: string) => ipcRenderer.invoke("workspace:saveAs", suggestedName, content),
   pickProjectLocation: () => ipcRenderer.invoke("project:pickParent"),
   createProject: (parentPath: string, folderName: string, configText: string, mainContent: string) =>
@@ -68,6 +74,57 @@ contextBridge.exposeInMainWorld("skriptApi", {
     test: (host: string, port: number) => ipcRenderer.invoke("rcon:test", host, port),
     reload: (host: string, port: number, scriptPath: string | null) =>
       ipcRenderer.invoke("rcon:reload", host, port, scriptPath)
+  },
+  /**
+   * 원격 방 (v2.15) — A컴이 방을 열고 B·C컴이 방 코드로 입장합니다.
+   * 파일 작업은 모두 main 이 호스트 서버와 HTTP 로 주고받습니다.
+   */
+  room: {
+    hostPickFolder: () => ipcRenderer.invoke("room:hostPickFolder"),
+    hostStart: (input: unknown) => ipcRenderer.invoke("room:hostStart", input),
+    hostStop: () => ipcRenderer.invoke("room:hostStop"),
+    hostState: () => ipcRenderer.invoke("room:hostState"),
+    hostSetPublicAddress: (address: string | null) => ipcRenderer.invoke("room:hostSetPublicAddress", address),
+    hostPermission: (id: string, permission: "write" | "read") =>
+      ipcRenderer.invoke("room:hostPermission", id, permission),
+    hostKick: (id: string) => ipcRenderer.invoke("room:hostKick", id),
+    join: (input: { code: string; password: string; nickname: string }) => ipcRenderer.invoke("room:join", input),
+    leave: () => ipcRenderer.invoke("room:leave"),
+    state: () => ipcRenderer.invoke("room:state"),
+    snapshot: () => ipcRenderer.invoke("room:snapshot"),
+    ping: (code: string) => ipcRenderer.invoke("room:ping", code),
+    readFile: (relativePath: string) => ipcRenderer.invoke("room:readFile", relativePath),
+    writeFile: (relativePath: string, content: string) =>
+      ipcRenderer.invoke("room:writeFile", relativePath, content),
+    createFile: (relativePath: string, content: string) =>
+      ipcRenderer.invoke("room:createFile", relativePath, content),
+    createFolder: (relativePath: string) => ipcRenderer.invoke("room:createFolder", relativePath),
+    rename: (fromRelative: string, toRelative: string) => ipcRenderer.invoke("room:rename", fromRelative, toRelative),
+    remove: (relativePath: string) => ipcRenderer.invoke("room:delete", relativePath),
+    /** 다른 참가자의 변경(파일 저장·생성·삭제·권한 변경·강퇴)을 구독합니다. */
+    onEvent: (callback: (event: unknown) => void) => {
+      const listener = (_event: unknown, payload: unknown) => callback(payload);
+      ipcRenderer.on("room:event", listener);
+      return () => {
+        ipcRenderer.removeListener("room:event", listener);
+      };
+    },
+    /** 방과 연결이 끊겼을 때(강퇴·만료·네트워크) 알림 */
+    onDropped: (callback: (payload: unknown) => void) => {
+      const listener = (_event: unknown, payload: unknown) => callback(payload);
+      ipcRenderer.on("room:dropped", listener);
+      return () => {
+        ipcRenderer.removeListener("room:dropped", listener);
+      };
+    },
+    /** 방장 화면의 참가자 목록·코드·비밀번호가 바뀔 때 */
+    onHostState: (callback: (state: unknown) => void) => {
+      const listener = (_event: unknown, state: unknown) => callback(state);
+      ipcRenderer.on("room:hostState", listener);
+      return () => {
+        ipcRenderer.removeListener("room:hostState", listener);
+      };
+    }
   },
   updater: {
     getVersion: () => ipcRenderer.invoke("update:getVersion"),

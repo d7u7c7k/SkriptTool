@@ -30,6 +30,15 @@ import {
 } from "./minecraftLibrary.cjs";
 import { reloadSkript, testRconConnection } from "./rcon.cjs";
 import { sanitizeRconEndpoint } from "./rconProtocol.cjs";
+import { RoomClient, pingRoom } from "./roomClient.cjs";
+import { RoomHostServer, type RoomHostState } from "./roomHost.cjs";
+import {
+  createRoomPassword,
+  formatRoomAddress,
+  normalizeRoomRelativePath,
+  roomPasswordProblem,
+  type RoomPermission
+} from "./roomProtocol.cjs";
 import {
   hasRconSecret,
   loadRconSecret,
@@ -705,6 +714,8 @@ function createWindow() {
 type MenuAction =
   | "new-project"
   | "open-project"
+  | "open-room"
+  | "join-room"
   | "new-file"
   | "save"
   | "save-as"
@@ -749,6 +760,9 @@ function buildAppMenu(): Menu {
       submenu: [
         menuItem("새 프로젝트 만들기", "new-project", "CmdOrCtrl+Shift+N"),
         menuItem("프로젝트 열기…", "open-project", "CmdOrCtrl+O", false),
+        separator(),
+        menuItem("방 열기 (내 폴더 공유)…", "open-room"),
+        menuItem("방 입장 (방 코드로 접속)…", "join-room"),
         separator(),
         menuItem("새 파일", "new-file", "CmdOrCtrl+N", false),
         menuItem("저장", "save", "CmdOrCtrl+S", false),
@@ -1195,6 +1209,7 @@ ipcMain.handle("workspace:readFile", async (_event, filePath: string) => {
 ipcMain.handle("workspace:writeFile", async (_event, filePath: string, content: string) => {
   const resolved = resolveAllowed(filePath);
   await fs.writeFile(resolved, content, "utf8");
+  notifyRoomHost(resolved, "file-changed");
 });
 
 ipcMain.handle("workspace:createFile", async (_event, rootPath: string, relativePath: string, content: string) => {
@@ -1225,7 +1240,62 @@ ipcMain.handle("workspace:createFile", async (_event, rootPath: string, relative
   }
 
   allowedFiles.add(target);
+  notifyRoomHost(target, "file-created");
   return { path: target, name: path.basename(target), relativePath: normalized };
+});
+
+/** 폴더 만들기 — 파일 트리에서 `gui` 같은 폴더를 바로 만듭니다. */
+ipcMain.handle("workspace:createFolder", async (_event, rootPath: string, relativePath: string) => {
+  const root = requireRoot(rootPath);
+  const target = resolveInsideWorkspace(root, relativePath);
+  await fs.mkdir(target, { recursive: true });
+  notifyRoomHost(target, "file-created");
+  return { path: target, relativePath: relativePathOf(root, target) };
+});
+
+/** 이름 바꾸기 — 같은 워크스페이스 안에서만 됩니다. */
+ipcMain.handle(
+  "workspace:rename",
+  async (_event, rootPath: string, fromRelative: string, toRelative: string) => {
+    const root = requireRoot(rootPath);
+    const from = resolveInsideWorkspace(root, fromRelative);
+    const to = resolveInsideWorkspace(root, toRelative);
+    if (!/\.sk$/i.test(to)) {
+      throw new Error(".sk 파일로만 이름을 바꿀 수 있습니다.");
+    }
+    const existing = await fs.stat(to).catch(() => null);
+    if (existing) {
+      throw new Error("같은 이름의 파일이나 폴더가 이미 있습니다.");
+    }
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    await fs.rename(from, to);
+    // 이름이 바뀌어도 계속 저장할 수 있게 허용 목록도 옮겨 줍니다.
+    if (allowedFiles.delete(from)) {
+      allowedFiles.add(to);
+    }
+    allowedFiles.add(to);
+    notifyRoomHost(to, "file-renamed", relativePathOf(root, from));
+    return { path: to, name: path.basename(to), relativePath: relativePathOf(root, to), from: fromRelative };
+  }
+);
+
+/** 삭제 — 파일은 그대로, 폴더는 비어 있을 때만 지웁니다. */
+ipcMain.handle("workspace:delete", async (_event, rootPath: string, relativePath: string) => {
+  const root = requireRoot(rootPath);
+  const target = resolveInsideWorkspace(root, relativePath);
+  const stats = await fs.lstat(target);
+  if (stats.isDirectory()) {
+    const entries = await fs.readdir(target);
+    if (entries.length > 0) {
+      throw new Error("폴더가 비어 있지 않습니다. 안의 파일을 먼저 지워 주세요.");
+    }
+    await fs.rmdir(target);
+  } else {
+    await fs.unlink(target);
+  }
+  allowedFiles.delete(target);
+  notifyRoomHost(target, "file-deleted");
+  return { ok: true, relativePath };
 });
 
 /* ---------------- 인게임 마크 공용 리소스 라이브러리 ---------------- */
@@ -1256,7 +1326,339 @@ ipcMain.handle("workspace:saveAs", async (_event, suggestedName: string, content
     throw new Error(`파일을 저장하지 못했습니다: ${errorMessage(error)}`);
   }
   allowedFiles.add(target);
+  notifyRoomHost(target, "file-created");
   return { path: target, name: path.basename(target) };
+});
+
+/* ---------------- 원격 방: 호스팅(A컴) · 입장(B·C컴) (v2.15) ---------------- */
+
+/** 지금 이 앱이 열어 둔 방 서버 (한 번에 하나) */
+let roomHost: RoomHostServer | null = null;
+/** 이 앱이 접속한 방 (게스트 모드) */
+const roomClient = new RoomClient();
+/** 게스트 롱폴링 감시 해제 */
+let stopRoomWatch: (() => void) | null = null;
+
+function sendToRenderer(channel: string, payload: unknown) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send(channel, payload);
+  }
+}
+
+/** 호스트 앱에서 파일을 바꿨으면 방 참가자에게 알립니다(참가자 화면의 파일·트리 갱신). */
+function notifyRoomHost(
+  absolutePath: string,
+  type: "file-changed" | "file-created" | "file-deleted" | "file-renamed",
+  fromRelative?: string
+) {
+  if (!roomHost?.running) {
+    return;
+  }
+  roomHost.notifyFileChange(absolutePath, type, fromRelative);
+}
+
+/** 워크스페이스 루트 안의 상대 경로를 실제 경로로 (`,..` · 절대 경로 차단) */
+function resolveInsideWorkspace(root: string, relativePath: string): string {
+  const normalized = normalizeRoomRelativePath(relativePath);
+  if (!normalized.ok) {
+    throw new Error(normalized.message);
+  }
+  const target = path.resolve(root, normalized.relativePath);
+  if (!isInside(root, target) || target === root) {
+    throw new Error("워크스페이스 밖의 경로는 다룰 수 없습니다.");
+  }
+  return target;
+}
+
+/** 절대 경로 → 워크스페이스 기준 상대 경로 */
+function relativePathOf(root: string, target: string): string {
+  return path.relative(path.resolve(root), path.resolve(target)).replace(/\\/g, "/");
+}
+
+/** 게스트가 보낸 방 안 파일 경로 검사 */
+function guestRelativePath(value: unknown): string {
+  const normalized = normalizeRoomRelativePath(value);
+  if (!normalized.ok) {
+    throw new Error(normalized.message);
+  }
+  return normalized.relativePath;
+}
+
+/** 게스트 쓰기 권한 확인 — 서버도 한 번 더 막지만 화면에서 빨리 알려 주려고 먼저 봅니다. */
+function requireGuestWrite(): void {
+  if (!roomClient.connected) {
+    throw new Error("방에 연결되어 있지 않습니다. 방 코드로 다시 입장해 주세요.");
+  }
+  if (roomClient.session?.permission !== "write") {
+    throw new Error("읽기 전용 권한입니다. 방장에게 편집 권한을 받아야 저장할 수 있습니다.");
+  }
+}
+
+/** 참가자 화면이 쓰는 스냅샷 모양 */
+type RoomGuestSnapshotDto = {
+  roomId: string;
+  roomName: string;
+  rootName: string;
+  code: string;
+  address: string | null;
+  nickname: string;
+  permission: RoomPermission;
+  selfId: string;
+  entries: string[];
+  config: string | null;
+  participants: Array<{
+    id: string;
+    nickname: string;
+    permission: RoomPermission;
+    joinedAt: string;
+    lastSeen: string;
+    isHost: boolean;
+  }>;
+};
+
+function toGuestSnapshot(source: {
+  room: { id: string; name: string; rootName: string };
+  self: { id: string; nickname: string; permission: RoomPermission; joinedAt: string };
+  entries: string[];
+  config: string | null;
+  participants: RoomGuestSnapshotDto["participants"];
+  code: string;
+  address: string | { host: string; port: number; secure: boolean } | null;
+}): RoomGuestSnapshotDto {
+  return {
+    roomId: source.room.id,
+    roomName: source.room.name,
+    rootName: source.room.rootName,
+    code: source.code,
+    address:
+      source.address === null
+        ? null
+        : typeof source.address === "string"
+          ? source.address
+          : formatRoomAddress(source.address),
+    nickname: source.self.nickname,
+    permission: source.self.permission,
+    selfId: source.self.id,
+    entries: source.entries,
+    config: source.config,
+    participants: source.participants
+  };
+}
+
+function guestSnapshotFromState(): RoomGuestSnapshotDto {
+  const state = roomClient.state();
+  return {
+    roomId: state.roomId ?? "",
+    roomName: state.roomName,
+    rootName: state.rootName,
+    code: state.code,
+    address: state.address,
+    nickname: state.nickname,
+    permission: state.permission,
+    selfId: roomClient.session?.id ?? "",
+    entries: [],
+    config: null,
+    participants: []
+  };
+}
+
+/** 공유할 폴더 고르기 (방 열기 모달에서 씁니다) */
+ipcMain.handle("room:hostPickFolder", async () =>
+  askOpenDirectory({
+    title: "방으로 공유할 폴더 선택 (스크립트 폴더 · 서버 plugins 폴더)",
+    buttonLabel: "이 폴더 공유",
+    properties: ["openDirectory", "createDirectory"]
+  })
+);
+
+ipcMain.handle(
+  "room:hostStart",
+  async (
+    _event,
+    input: {
+      folderPath?: string;
+      roomName?: string;
+      password?: string;
+      nickname?: string;
+      permission?: RoomPermission;
+      publicAddress?: string | null;
+      port?: number;
+    }
+  ) => {
+    if (roomHost?.running) {
+      return { ok: false, message: "이미 방을 열고 있습니다. 먼저 방을 닫아 주세요.", state: roomHost.state() };
+    }
+    if (roomClient.connected) {
+      return { ok: false, message: "방에 접속 중에는 새 방을 열 수 없습니다. 먼저 방에서 나가 주세요.", state: null };
+    }
+    const folder = String(input?.folderPath ?? "").trim();
+    if (!folder) {
+      throw new Error("공유할 폴더를 먼저 선택해 주세요.");
+    }
+    let password = String(input?.password ?? "").trim();
+    if (!password) {
+      password = createRoomPassword(8);
+    } else {
+      const problem = roomPasswordProblem(password);
+      if (problem) {
+        throw new Error(problem);
+      }
+    }
+    const host = new RoomHostServer({
+      root: folder,
+      roomName: input?.roomName,
+      password,
+      nickname: input?.nickname,
+      defaultPermission: input?.permission === "read" ? "read" : "write",
+      publicAddress: input?.publicAddress ?? null,
+      port: Number(input?.port) || undefined
+    });
+    let state: RoomHostState;
+    try {
+      state = await host.start();
+    } catch (error) {
+      await host.stop().catch(() => undefined);
+      throw error;
+    }
+    roomHost = host;
+    host.onStateChange((next) => sendToRenderer("room:hostState", next));
+    // 참가자가 고친 파일을 방장(A컴) 화면에도 알립니다.
+    // 방장 자신이 한 일(by 없음)은 이미 화면에 반영되어 있어 보내지 않습니다.
+    const forward = new Set(["file-changed", "file-created", "file-deleted", "file-renamed", "folder-created", "tree-changed"]);
+    host.onEvent((event) => {
+      if (!event.by || !forward.has(event.type)) {
+        return;
+      }
+      sendToRenderer("room:event", { ...event, hostRoom: true, roomRoot: host.root });
+    });
+    return { ok: true, state };
+  }
+);
+
+ipcMain.handle("room:hostStop", async () => {
+  const host = roomHost;
+  roomHost = null;
+  if (!host) {
+    return { ok: true, message: "열려 있는 방이 없습니다.", state: null };
+  }
+  await host.stop();
+  return { ok: true, message: "방을 닫았습니다. 참가자 연결도 정리했습니다.", state: null };
+});
+
+ipcMain.handle("room:hostState", () => (roomHost?.running ? roomHost.state() : null));
+
+ipcMain.handle("room:hostSetPublicAddress", (_event, address: string | null) => {
+  if (!roomHost?.running) {
+    return { ok: false, message: "방이 열려 있지 않습니다.", state: null };
+  }
+  return roomHost.setPublicAddress(address);
+});
+
+ipcMain.handle("room:hostPermission", (_event, id: string, permission: RoomPermission) => {
+  if (!roomHost?.running) {
+    return { ok: false, message: "방이 열려 있지 않습니다." };
+  }
+  return roomHost.setParticipantPermission(id, permission);
+});
+
+ipcMain.handle("room:hostKick", (_event, id: string) => {
+  if (!roomHost?.running) {
+    return { ok: false, message: "방이 열려 있지 않습니다." };
+  }
+  return roomHost.kick(id);
+});
+
+/** 게스트: 방 코드 + 비밀번호로 입장 */
+ipcMain.handle(
+  "room:join",
+  async (_event, input: { code?: string; password?: string; nickname?: string }) => {
+    if (roomClient.connected) {
+      return { ok: false, message: "이미 방에 접속 중입니다. 먼저 방에서 나가 주세요." };
+    }
+    if (roomHost?.running) {
+      return { ok: false, message: "방을 운영 중에는 방 입장을 할 수 없습니다. 먼저 방을 닫아 주세요." };
+    }
+    const result = await roomClient.join({
+      code: String(input?.code ?? ""),
+      password: String(input?.password ?? ""),
+      nickname: String(input?.nickname ?? "")
+    });
+    if (!result.ok) {
+      return result;
+    }
+    stopRoomWatch?.();
+    stopRoomWatch = roomClient.startWatching(
+      (event) => sendToRenderer("room:event", event),
+      (message) => {
+        sendToRenderer("room:dropped", { message });
+        // 끊긴 세션을 정리해, 다시 입장할 때 "이미 접속 중"으로 막히지 않게 합니다.
+        void roomClient.leave().catch(() => undefined);
+      }
+    );
+    return { ok: true, snapshot: toGuestSnapshot(result) };
+  }
+);
+
+ipcMain.handle("room:leave", async () => {
+  stopRoomWatch?.();
+  stopRoomWatch = null;
+  await roomClient.leave();
+  return { ok: true, message: "방에서 나왔습니다." };
+});
+
+ipcMain.handle("room:state", () => (roomClient.connected ? guestSnapshotFromState() : null));
+
+ipcMain.handle("room:snapshot", async () => {
+  const snapshot = await roomClient.snapshot();
+  const state = roomClient.state();
+  return toGuestSnapshot({
+    room: snapshot.room,
+    self: snapshot.self,
+    entries: snapshot.entries,
+    config: snapshot.config,
+    participants: snapshot.participants,
+    code: state.code,
+    address: state.address
+  });
+});
+
+ipcMain.handle("room:ping", async (_event, code: string) => pingRoom(String(code ?? "")));
+
+/* 게스트 파일 작업 — 호스트 서버가 권한·경로를 다시 검사합니다. */
+ipcMain.handle("room:readFile", async (_event, relativePath: string) => roomClient.readFile(guestRelativePath(relativePath)));
+
+ipcMain.handle("room:writeFile", async (_event, relativePath: string, content: string) => {
+  requireGuestWrite();
+  await roomClient.writeFile(guestRelativePath(relativePath), String(content ?? ""));
+});
+
+ipcMain.handle("room:createFile", async (_event, relativePath: string, content: string) => {
+  requireGuestWrite();
+  const relative = guestRelativePath(relativePath);
+  await roomClient.createFile(relative, String(content ?? ""));
+  return { path: relative, name: path.basename(relative), relativePath: relative };
+});
+
+ipcMain.handle("room:createFolder", async (_event, relativePath: string) => {
+  requireGuestWrite();
+  const relative = guestRelativePath(relativePath);
+  await roomClient.createFolder(relative);
+  return { path: relative, relativePath: relative };
+});
+
+ipcMain.handle("room:rename", async (_event, fromRelative: string, toRelative: string) => {
+  requireGuestWrite();
+  const from = guestRelativePath(fromRelative);
+  const to = guestRelativePath(toRelative);
+  await roomClient.rename(from, to);
+  return { path: to, name: path.basename(to), relativePath: to, from };
+});
+
+ipcMain.handle("room:delete", async (_event, relativePath: string) => {
+  requireGuestWrite();
+  const relative = guestRelativePath(relativePath);
+  await roomClient.remove(relative);
+  return { ok: true, relativePath: relative };
 });
 
 void app.whenReady().then(() => {
@@ -1284,4 +1686,14 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
   }
+});
+
+/** 앱을 끌 때 열어 둔 방 서버와 참가자 연결을 정리합니다. (다른 컴퓨터가 유령 참가자로 남지 않게) */
+app.on("before-quit", () => {
+  stopRoomWatch?.();
+  stopRoomWatch = null;
+  void roomClient.leave().catch(() => undefined);
+  const host = roomHost;
+  roomHost = null;
+  void host?.stop().catch(() => undefined);
 });

@@ -16,6 +16,8 @@ import {
 
 const MEMORY_SCHEME = "memory://";
 const BROWSER_SCHEME = "browser://";
+/** 원격 방 파일 경로 접두사 — main 이 이 경로를 방 상대 경로로 바꿔 서버에 물어봅니다. */
+const ROOM_SCHEME = "room://";
 const MEMORY_ROOT_PATH = `${MEMORY_SCHEME}/`;
 const SKIP_FOLDERS = new Set(["node_modules", "dist", "dist-electron", "release", ".git", ".vscode"]);
 
@@ -56,8 +58,7 @@ type RawFolder = {
   files: Array<{ name: string; relativePath: string }>;
 };
 
-function buildTree(entries: TreeEntry[], pathFor: (relativePath: string) => string): TreeNode[] {
-  const root: RawFolder = { folders: new Map(), files: [] };
+function buildTree(entries: TreeEntry[], pathFor: (relativePath: string) => string): TreeNode[] {  const root: RawFolder = { folders: new Map(), files: [] };
 
   for (const entry of entries) {
     const segments = entry.relativePath.split("/").filter(Boolean);
@@ -115,8 +116,52 @@ function memoryWorkspace(): WorkspaceState {
   return { kind: "memory", root: { name: memoryProject.rootName, path: MEMORY_ROOT_PATH }, tree };
 }
 
-function firstTabFor(state: WorkspaceState, content: string, file: FileNode): OpenTab {
+/* ------------------- 원격 방(v2.15) 워크스페이스 ------------------- */
+
+/** 방 파일 경로 — main 이 `room://` 뒤의 상대 경로만 호스트 서버로 보냅니다. */
+export function roomFilePath(relativePath: string): string {
+  return `${ROOM_SCHEME}${relativePath}`;
+}
+
+export function relativePathFromRoom(path: string): string {
+  return path.startsWith(ROOM_SCHEME) ? path.slice(ROOM_SCHEME.length) : path;
+}
+
+/** 방마다 고유한 워크스페이스 키 (드래프트 분리용) */
+export function roomRootPath(roomId: string): string {
+  return `${ROOM_SCHEME}${roomId}`;
+}
+
+/** 상대 경로 목록으로 파일 트리를 만립니다. (원격 방·브라우저 폴더 공통) */
+export function buildTreeFromEntries(entries: string[], pathFor: (relativePath: string) => string): TreeNode[] {
+  return buildTree(
+    entries.map((relativePath) => ({ relativePath })),
+    pathFor
+  );
+}
+
+/** 방 입장 응답 → 렌더러 워크스페이스 */
+export function roomWorkspaceFromSnapshot(snapshot: RoomGuestSnapshotDto): WorkspaceState {
   return {
+    kind: "room",
+    root: { name: snapshot.roomName || snapshot.rootName, path: roomRootPath(snapshot.roomId || "room") },
+    tree: buildTreeFromEntries(snapshot.entries, roomFilePath),
+    room: {
+      roomId: snapshot.roomId,
+      roomName: snapshot.roomName,
+      rootName: snapshot.rootName,
+      nickname: snapshot.nickname,
+      permission: snapshot.permission,
+      selfId: snapshot.selfId,
+      code: snapshot.code,
+      address: snapshot.address,
+      participants: snapshot.participants.length,
+      configText: snapshot.config
+    }
+  };
+}
+
+function firstTabFor(state: WorkspaceState, content: string, file: FileNode): OpenTab {  return {
     path: file.path,
     name: file.name,
     relativePath: file.relativePath,
@@ -296,6 +341,13 @@ export async function refreshWorkspace(workspace: WorkspaceState): Promise<Works
     const snapshot = await window.skriptApi.refreshFolder(workspace.root.path, workspace.layout?.openedPath ?? null);
     return { ...snapshot, kind: "electron", layout: snapshot.layout ?? workspace.layout };
   }
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다. 앱을 다시 빌드(npm run build)한 뒤 실행해 주세요.");
+    }
+    return roomWorkspaceFromSnapshot(await api.room.snapshot());
+  }
   if (workspace.kind === "browser") {
     if (!browserRootHandle) {
       throw new Error("폴더 연결이 만료되었습니다. 폴더를 다시 열어 주세요.");
@@ -311,6 +363,9 @@ export async function readProjectConfigText(workspace: WorkspaceState): Promise<
   if (workspace.kind === "electron" && window.skriptApi) {
     return window.skriptApi.readProjectConfig(workspace.root.path);
   }
+  if (workspace.kind === "room") {
+    return workspace.room?.configText ?? null;
+  }
   if (workspace.kind === "browser") {
     if (!browserRootHandle) {
       return null;
@@ -323,6 +378,10 @@ export async function readProjectConfigText(workspace: WorkspaceState): Promise<
 export async function writeProjectConfigText(workspace: WorkspaceState, text: string): Promise<void> {
   if (workspace.kind === "electron" && window.skriptApi) {
     await window.skriptApi.writeProjectConfig(workspace.root.path, text);
+    return;
+  }
+  if (workspace.kind === "room") {
+    // 원격 방의 `.skripttool.json` 은 방장(A컴) 폴더의 것입니다. 참가자는 고치지 않습니다.
     return;
   }
   if (workspace.kind === "browser") {
@@ -355,6 +414,14 @@ export async function readWorkspaceFile(workspace: WorkspaceState, path: string)
   if (workspace.kind === "electron" && window.skriptApi) {
     return window.skriptApi.readFile(path);
   }
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다. 앱을 다시 빌드한 뒤 실행해 주세요.");
+    }
+    const file = await api.room.readFile(relativePathFromRoom(path));
+    return file.content;
+  }
   if (workspace.kind === "browser") {
     const handle = await resolveBrowserFile(relativePathFromBrowser(path), false);
     const file = await handle.getFile();
@@ -371,6 +438,14 @@ export async function readWorkspaceFile(workspace: WorkspaceState, path: string)
 export async function writeWorkspaceFile(workspace: WorkspaceState, path: string, content: string): Promise<void> {
   if (workspace.kind === "electron" && window.skriptApi) {
     await window.skriptApi.writeFile(path, content);
+    return;
+  }
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다.");
+    }
+    await api.room.writeFile(relativePathFromRoom(path), content);
     return;
   }
   if (workspace.kind === "browser") {
@@ -411,6 +486,16 @@ export async function createWorkspaceFile(
     return { ...result, content };
   }
 
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다.");
+    }
+    const created = await api.room.createFile(relativePath, content);
+    const relative = created.relativePath ?? relativePath;
+    return { path: roomFilePath(relative), name: created.name ?? name, relativePath: relative, content };
+  }
+
   if (workspace.kind === "browser") {
     const handle = await resolveBrowserFile(relativePath, true);
     const writable = await handle.createWritable();
@@ -435,6 +520,11 @@ export async function saveWorkspaceFileAs(
     return window.skriptApi.saveFileAs(suggestedName, content);
   }
 
+  if (workspace.kind === "room") {
+    // 방 파일은 호스트 폴더 안에서만 존재합니다. 내 컴퓨터로 내려받지는 않습니다.
+    throw new Error("원격 방에서는 '다른 이름으로 저장' 대신 파일 트리의 이름 바꾸기를 써 주세요.");
+  }
+
   if (workspace.kind === "browser" && supportsSaveFilePicker()) {
     const handle = await pickSaveFile(suggestedName);
     const writable = await handle.createWritable();
@@ -449,6 +539,134 @@ export async function saveWorkspaceFileAs(
   const relativePath = `exports/${suggestedName.endsWith(".sk") ? suggestedName : `${suggestedName}.sk`}`;
   memoryProject.files.set(relativePath, content);
   return { path: memoryPath(relativePath), name: relativePath.split("/").pop() ?? suggestedName, relativePath };
+}
+
+/* ------------------- 폴더 만들기 · 이름 바꾸기 · 삭제 (파일 트리) ------------------- */
+
+/** 폴더·파일 상대 경로 다듬기 (`..` 차단, 슬래시 통일) */
+function cleanRelativePath(input: string, what: string): string {
+  const cleaned = String(input ?? "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/+$/, "");
+  if (!cleaned) {
+    throw new Error(`${what} 이름을 입력해 주세요.`);
+  }
+  if (cleaned.split("/").some((segment) => segment === ".." || segment === ".")) {
+    throw new Error("상위 폴더(..)로는 만들 수 없습니다.");
+  }
+  return cleaned;
+}
+
+async function resolveBrowserDirectory(relativePath: string, create: boolean): Promise<DirectoryHandleLike> {
+  if (!browserRootHandle) {
+    throw new Error("먼저 폴더를 열어 주세요.");
+  }
+  let directory = browserRootHandle;
+  for (const segment of relativePath.split("/").filter(Boolean)) {
+    directory = await directory.getDirectoryHandle(segment, { create });
+  }
+  return directory;
+}
+
+/** 폴더 만들기 — 지금은 빈 폴더라도 목록에 나오지는 않고, 파일을 넣으면 나타납니다. */
+export async function createWorkspaceFolder(
+  workspace: WorkspaceState,
+  relativePath: string
+): Promise<{ relativePath: string }> {
+  const cleaned = cleanRelativePath(relativePath, "폴더");
+  if (workspace.kind === "electron" && window.skriptApi) {
+    const created = await window.skriptApi.createFolder(workspace.root.path, cleaned);
+    return { relativePath: created.relativePath ?? cleaned };
+  }
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다.");
+    }
+    await api.room.createFolder(cleaned);
+    return { relativePath: cleaned };
+  }
+  if (workspace.kind === "browser") {
+    await resolveBrowserDirectory(cleaned, true);
+    return { relativePath: cleaned };
+  }
+  // 메모리 프로젝트는 폴더를 따로 두지 않습니다. (파일 경로에 폴더가 포함됩니다)
+  return { relativePath: cleaned };
+}
+
+/** 이름 바꾸기 — `.sk` 파일만 지원합니다. */
+export async function renameWorkspaceEntry(
+  workspace: WorkspaceState,
+  fromRelative: string,
+  toRelative: string
+): Promise<{ path: string; name: string; relativePath: string; from: string }> {
+  const from = cleanRelativePath(fromRelative, "파일");
+  const to = cleanRelativePath(toRelative, "새 파일");
+  if (!/\.sk$/i.test(to)) {
+    throw new Error("\".sk\" 파일로만 이름을 바꿀 수 있습니다.");
+  }
+  const name = to.split("/").pop() ?? to;
+  if (workspace.kind === "electron" && window.skriptApi) {
+    const renamed = await window.skriptApi.renameEntry(workspace.root.path, from, to);
+    return { path: renamed.path, name: renamed.name ?? name, relativePath: renamed.relativePath ?? to, from };
+  }
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다.");
+    }
+    await api.room.rename(from, to);
+    return { path: roomFilePath(to), name, relativePath: to, from };
+  }
+  if (workspace.kind === "browser") {
+    throw new Error("브라우저 폴더에서는 이름 바꾸기를 지원하지 않습니다. 데스크톱 앱이나 원격 방에서 해 주세요.");
+  }
+  const content = memoryProject.files.get(from);
+  if (content === undefined) {
+    throw new Error("이름을 바꿀 파일을 찾을 수 없습니다.");
+  }
+  if (memoryProject.files.has(to)) {
+    throw new Error("같은 이름의 파일이 이미 있습니다.");
+  }
+  memoryProject.files.delete(from);
+  memoryProject.files.set(to, content);
+  return { path: memoryPath(to), name, relativePath: to, from };
+}
+
+/** 삭제 — 파일 또는 빈 폴더 */
+export async function deleteWorkspaceEntry(workspace: WorkspaceState, relativePath: string): Promise<void> {
+  const cleaned = cleanRelativePath(relativePath, "파일");
+  if (workspace.kind === "electron" && window.skriptApi) {
+    await window.skriptApi.deleteEntry(workspace.root.path, cleaned);
+    return;
+  }
+  if (workspace.kind === "room") {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      throw new Error("원격 방을 이 빌드에서 찾지 못했습니다.");
+    }
+    await api.room.remove(cleaned);
+    return;
+  }
+  if (workspace.kind === "browser") {
+    if (!browserRootHandle) {
+      throw new Error("먼저 폴더를 열어 주세요.");
+    }
+    const segments = cleaned.split("/").filter(Boolean);
+    const name = segments.pop();
+    if (!name) {
+      throw new Error("지울 파일 이름이 비어 있습니다.");
+    }
+    const directory = await resolveBrowserDirectory(segments.join("/"), false);
+    await directory.removeEntry(name);
+    return;
+  }
+  if (!memoryProject.files.delete(cleaned)) {
+    throw new Error("지울 파일을 찾을 수 없습니다.");
+  }
 }
 
 /* ------------------- 서버 plugins 폴더 · server.properties ------------------- */
