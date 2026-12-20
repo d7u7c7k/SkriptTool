@@ -1651,6 +1651,7 @@ export function App() {
         onStart={room.startHost}
         onStop={room.stopHost}
         onSetPublicAddress={room.setPublicAddress}
+        onSetTunnel={room.setTunnel}
         onSetPermission={room.setParticipantPermission}
         onKick={room.kickParticipant}
         onStatus={setStatus}

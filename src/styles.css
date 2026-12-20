@@ -7706,6 +7706,24 @@ kbd {
   color: var(--ok);
 }
 
+.room-pill.tunnel {
+  background: rgba(74, 222, 128, 0.14);
+  color: var(--ok);
+}
+
+.room-tunnel-pill.ready {
+  color: var(--ok);
+}
+
+.room-tunnel-pill.error {
+  color: var(--error);
+}
+
+.room-tunnel-pill.downloading,
+.room-tunnel-pill.starting {
+  color: var(--accent);
+}
+
 /* 모달 */
 .room-dialog {
   width: min(640px, 100%);
@@ -7928,6 +7946,94 @@ kbd {
 
 .room-section h3 svg {
   color: var(--accent);
+}
+
+/* 자동 터널 상태 카드 (v2.15.1) */
+.room-tunnel-card {
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.room-tunnel-card.ready {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.06);
+}
+
+.room-tunnel-card.error {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.05);
+}
+
+.room-tunnel-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.room-tunnel-card.ready .room-tunnel-status {
+  color: var(--ok);
+}
+
+.room-tunnel-card.error .room-tunnel-status {
+  color: var(--error);
+}
+
+.room-tunnel-card.downloading .room-tunnel-status,
+.room-tunnel-card.starting .room-tunnel-status {
+  color: var(--accent);
+}
+
+.room-tunnel-url {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--editor-bg);
+  color: var(--text);
+  font-family: var(--editor-font);
+  font-size: 11.5px;
+  user-select: all;
+  word-break: break-all;
+}
+
+/* 고급(접힌) 설정 */
+.room-advanced {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.room-advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.room-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.room-advanced summary:hover,
+.room-advanced[open] summary {
+  color: var(--text);
+}
+
+.room-advanced[open] summary {
+  margin-bottom: 8px;
+}
+
+.room-advanced .field {
+  margin-bottom: 6px;
 }
 
 .room-participants {

@@ -60,3 +60,35 @@ export function randomRoomPassword(length = 8): string {
 export function permissionLabel(permission: "write" | "read" | undefined): string {
   return permission === "read" ? "읽기 전용" : "읽기+쓰기";
 }
+
+/** 자동 터널 상태를 비개발자도 알아듣기 쉬운 말로 (v2.15.1) */
+export function tunnelStatusLabel(status: RoomTunnelStatusDto | undefined): string {
+  switch (status) {
+    case "downloading":
+      return "터널 도구 준비 중…";
+    case "starting":
+      return "외부 주소 만드는 중…";
+    case "ready":
+      return "외부 접속 가능";
+    case "error":
+      return "외부 주소를 만들지 못했습니다";
+    default:
+      return "자동 터널 꺼짐";
+  }
+}
+
+/** 자동 터널 상태별 안내 문구 */
+export function tunnelStatusHint(tunnel: RoomTunnelStateDto | null | undefined): string {
+  switch (tunnel?.status) {
+    case "downloading":
+      return "처음 한 번만 터널 도구를 내려받습니다. 잠시만 기다려 주세요…";
+    case "starting":
+      return "인터넷에서 접속할 수 있는 임시 주소를 만드는 중입니다. 잠시만 기다려 주세요…";
+    case "ready":
+      return "방 코드와 초대 문구가 외부 접속 주소로 자동으로 바뀌었습니다. 초대 문구를 그대로 보내면 됩니다. 주소가 연결되기까지 몇 초 걸릴 수 있으니, 친구가 바로 못 들어오면 잠시 뒤 다시 시도해 주세요.";
+    case "error":
+      return tunnel?.message ?? "인터넷 연결을 확인하고 다시 시도해 주세요.";
+    default:
+      return "자동 터널이 꺼져 있어 같은 와이파이에서만 접속할 수 있습니다.";
+  }
+}
