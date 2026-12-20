@@ -85,6 +85,8 @@ contextBridge.exposeInMainWorld("skriptApi", {
     hostStop: () => ipcRenderer.invoke("room:hostStop"),
     hostState: () => ipcRenderer.invoke("room:hostState"),
     hostSetPublicAddress: (address: string | null) => ipcRenderer.invoke("room:hostSetPublicAddress", address),
+    /** 원클릭 자동 터널 켜기/끄기 (v2.15.1) — cloudflared 를 자동으로 준비해 외부 주소를 만듭니다 */
+    hostSetTunnel: (enabled: boolean) => ipcRenderer.invoke("room:hostTunnel", enabled),
     hostPermission: (id: string, permission: "write" | "read") =>
       ipcRenderer.invoke("room:hostPermission", id, permission),
     hostKick: (id: string) => ipcRenderer.invoke("room:hostKick", id),

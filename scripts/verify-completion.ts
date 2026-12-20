@@ -3713,7 +3713,7 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.15.0이다", pkg.version === "2.15.0", pkg.version);
+  check("패키지 버전이 2.15.1이다", pkg.version === "2.15.1", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
@@ -4461,7 +4461,7 @@ section("36. 설치 파일 빌드 안내");
     scripts?: Record<string, string>;
     build?: { artifactName?: string; directories?: { output?: string } };
   };
-  check("package.json 버전이 2.15.0이다", pkgForDist.version === "2.15.0", String(pkgForDist.version));
+  check("package.json 버전이 2.15.1이다", pkgForDist.version === "2.15.1", String(pkgForDist.version));
   check(
     "`dist` 는 NSIS 설치 파일을 만든다",
     /electron-builder --win nsis/.test(pkgForDist.scripts?.dist ?? "")
@@ -5931,6 +5931,7 @@ async function runRoomVerification() {
       onStart: async () => ({ ok: true }),
       onStop: async () => undefined,
       onSetPublicAddress: async () => undefined,
+      onSetTunnel: async () => ({ ok: true }),
       onSetPermission: async () => undefined,
       onKick: async () => undefined,
       onStatus: () => undefined
@@ -5974,9 +5975,681 @@ async function runRoomVerification() {
 }
 
 
+// ── 45. 원클릭 자동 터널 (v2.15.1) ─────────────────────────────────────────
+async function runRoomTunnelVerification() {
+  section("45. 원클릭 자동 터널 (cloudflared)");
+  {
+    const { createRequire } = require("node:module") as typeof import("node:module");
+    const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+    const EventEmitter_ = require("node:events").EventEmitter as typeof import("node:events").EventEmitter;
+    const PassThrough_ = require("node:stream").PassThrough as typeof import("node:stream").PassThrough;
+    const zlib_ = require("node:zlib") as typeof import("node:zlib");
+    const fsp = require("node:fs/promises") as typeof import("node:fs/promises");
+
+    type TunnelStateDto = { status: string; url: string | null; message: string | null };
+    type TunnelBinaryDto = {
+      supported: boolean;
+      fileName?: string;
+      assetName?: string;
+      downloadUrl?: string;
+      archive?: string;
+      message?: string;
+    };
+    type TunnelInstance = {
+      state: () => TunnelStateDto;
+      onStateChange: (listener: (state: TunnelStateDto) => void) => () => void;
+      binaryPath: () => string | null;
+      start: (port: number) => Promise<TunnelStateDto>;
+      stop: () => Promise<void>;
+      killNow: () => void;
+    };
+    type TunnelModule = {
+      CLOUDFLARED_DOWNLOAD_BASE: string;
+      TUNNEL_STATUS_MESSAGES: Record<string, string>;
+      resolveTunnelBinary: (platform?: string, arch?: string) => TunnelBinaryDto;
+      parseQuickTunnelUrl: (text: unknown) => string | null;
+      extractCloudflaredFromTarGz: (archive: Buffer) => Buffer | null;
+      tunnelLogHint: (output: string) => string;
+      RoomTunnel: new (options: {
+        binDir: string;
+        platform?: string;
+        arch?: string;
+        fetchImpl?: unknown;
+        spawnImpl?: (command: string, args: string[], options: unknown) => unknown;
+        downloadTimeoutMs?: number;
+        startupTimeoutMs?: number;
+        killTimeoutMs?: number;
+      }) => TunnelInstance;
+    };
+    type FakeChild = InstanceType<typeof EventEmitter_> & {
+      stdout: InstanceType<typeof PassThrough_>;
+      stderr: InstanceType<typeof PassThrough_>;
+      killed: boolean;
+      exitCode: number | null;
+      signalCode: string | null;
+      kill: (signal?: string) => boolean;
+    };
+    type SpawnRecord = {
+      command: string;
+      args: string[];
+      options: unknown;
+      child: FakeChild;
+      exit: (code: number | null, signal?: string | null) => void;
+    };
+    type HostStateLite = {
+      running: boolean;
+      address: string | null;
+      publicAddress: string | null;
+      code: string;
+    };
+    type HostServerInstance = {
+      start: () => Promise<HostStateLite>;
+      stop: () => Promise<void>;
+      state: () => HostStateLite;
+      setPublicAddress: (address: string | null) => { ok: boolean; message: string; state: HostStateLite };
+      onStateChange: (listener: (state: HostStateLite) => void) => () => void;
+    };
+
+    const tunnelModule = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomTunnel.cjs")) as TunnelModule;
+    const hostModule = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomHost.cjs")) as {
+      RoomHostServer: new (options: { root: string; password?: string; port?: number }) => HostServerInstance;
+    };
+    const protocolModule = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomProtocol.cjs")) as {
+      decodeRoomCode: (code: string) =>
+        | { ok: true; payload: { v: number; h: string; p: number; s?: 1; r: string }; address: { host: string; port: number; secure: boolean } }
+        | { ok: false; message: string };
+    };
+
+    const tempDirs: string[] = [];
+    const openTunnels: TunnelInstance[] = [];
+    const newBinDir = async (): Promise<string> => {
+      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "skripttool-tunnel-"));
+      tempDirs.push(dir);
+      return path.join(dir, "bin");
+    };
+    const waitForState = async (get: () => TunnelStateDto, status: string, timeoutMs = 4000): Promise<TunnelStateDto> => {
+      const startedAt = Date.now();
+      while (Date.now() - startedAt < timeoutMs) {
+        if (get().status === status) {
+          return get();
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      return get();
+    };
+    const okResponse = (bytes: Buffer, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    });
+    const makeSpawn = () => {
+      const records: SpawnRecord[] = [];
+      const spawnImpl = (command: string, args: string[], options: unknown): unknown => {
+        const child = new EventEmitter_() as unknown as FakeChild;
+        (child as unknown as { stdout: unknown }).stdout = new PassThrough_();
+        (child as unknown as { stderr: unknown }).stderr = new PassThrough_();
+        child.killed = false;
+        child.exitCode = null;
+        child.signalCode = null;
+        const record: SpawnRecord = {
+          command,
+          args,
+          options,
+          child,
+          exit: (code, signal = null) => {
+            if (child.exitCode !== null || child.signalCode !== null) {
+              return;
+            }
+            child.exitCode = code;
+            child.signalCode = signal;
+            child.emit("exit", code, signal);
+          }
+        };
+        child.kill = (signal?: string) => {
+          if (child.killed) {
+            return true;
+          }
+          child.killed = true;
+          Promise.resolve().then(() => record.exit(signal === "SIGKILL" ? null : 0, signal === "SIGKILL" ? "SIGKILL" : null));
+          return true;
+        };
+        records.push(record);
+        return child;
+      };
+      return { records, spawn: spawnImpl };
+    };
+    const newTunnel = (options: {
+      binDir: string;
+      platform?: string;
+      arch?: string;
+      fetchImpl?: unknown;
+      spawnImpl?: (command: string, args: string[], options: unknown) => unknown;
+      downloadTimeoutMs?: number;
+      startupTimeoutMs?: number;
+      killTimeoutMs?: number;
+    }): TunnelInstance => {
+      const tunnel = new tunnelModule.RoomTunnel(options);
+      openTunnels.push(tunnel);
+      return tunnel;
+    };
+    /** 최소 tar(512바이트 헤더) 만들기 — macOS .tgz 추출 시험용 */
+    const makeTarEntry = (name: string, content: Buffer): Buffer => {
+      const header = Buffer.alloc(512, 0);
+      header.write(name, 0, "utf8");
+      header.write("0000755\0", 100, "utf8");
+      header.write("0000000\0", 108, "utf8");
+      header.write("0000000\0", 116, "utf8");
+      header.write(`${content.length.toString(8).padStart(11, "0")}\0`, 124, "utf8");
+      header.write("00000000000\0", 136, "utf8");
+      header.write("        ", 148, "utf8");
+      header.write("0", 156, "utf8");
+      header.write("ustar\0", 257, "utf8");
+      header.write("00", 263, "utf8");
+      const body = Buffer.alloc(Math.ceil(content.length / 512) * 512, 0);
+      content.copy(body);
+      return Buffer.concat([header, body]);
+    };
+
+    try {
+      /* ── 도구 이름 · 다운로드 주소 ── */
+      const win = tunnelModule.resolveTunnelBinary("win32", "x64");
+      check(
+        "Windows x64 는 cloudflared-windows-amd64.exe 를 공식 최신 주소에서 받는다",
+        win.supported &&
+          win.fileName === "cloudflared-windows-amd64.exe" &&
+          win.downloadUrl ===
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" &&
+          win.archive === "none",
+        JSON.stringify(win)
+      );
+      const mac = tunnelModule.resolveTunnelBinary("darwin", "arm64");
+      check(
+        "macOS arm64 는 .tgz 자산을 받아 cloudflared 를 꺼낸다",
+        mac.supported &&
+          mac.fileName === "cloudflared-darwin-arm64" &&
+          mac.archive === "tar.gz" &&
+          (mac.downloadUrl ?? "").endsWith("/cloudflared-darwin-arm64.tgz"),
+        JSON.stringify(mac)
+      );
+      const linux = tunnelModule.resolveTunnelBinary("linux", "x64");
+      check(
+        "Linux x64 는 cloudflared-linux-amd64 를 받는다",
+        linux.supported && (linux.downloadUrl ?? "").endsWith("/cloudflared-linux-amd64") && linux.archive === "none"
+      );
+      const unknown = tunnelModule.resolveTunnelBinary("plan9", "mips");
+      check(
+        "지원하지 않는 운영체제는 이유와 함께 거절한다",
+        !unknown.supported && /자동 터널을 쓸 수 없습니다/.test(unknown.message ?? "")
+      );
+
+      /* ── 터널 주소 파싱 ── */
+      const boxLog = [
+        "INF Thank you for trying Cloudflare Tunnel.",
+        "INF +--------------------------------------------------------------------------------------------+",
+        "INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |",
+        "INF |  https://happy-blue-river-123.trycloudflare.com                                            |",
+        "INF +--------------------------------------------------------------------------------------------+"
+      ].join("\n");
+      check(
+        "cloudflared 로그에서 trycloudflare.com 주소를 찾는다",
+        tunnelModule.parseQuickTunnelUrl(boxLog) === "https://happy-blue-river-123.trycloudflare.com"
+      );
+      check(
+        "http 주소·다른 도메인은 터널 주소로 보지 않는다",
+        tunnelModule.parseQuickTunnelUrl("http://happy.trycloudflare.com") === null &&
+          tunnelModule.parseQuickTunnelUrl("https://example.com") === null &&
+          tunnelModule.parseQuickTunnelUrl("") === null
+      );
+      check(
+        "오류 로그의 API 주소(api.trycloudflare.com)는 터널 주소로 착각하지 않는다",
+        tunnelModule.parseQuickTunnelUrl(
+          'ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": dial tcp: i/o timeout'
+        ) === null
+      );
+      check(
+        "대문자·여러 주소가 섞여도 첫 터널 주소를 소문자로 돌려준다",
+        tunnelModule.parseQuickTunnelUrl("see https://API.trycloudflare.com and https://AbC-123.trycloudflare.com/x") ===
+          "https://abc-123.trycloudflare.com"
+      );
+      check(
+        "로그 마지막 줄을 오류 안내용 힌트로 짧게 줄인다",
+        tunnelModule.tunnelLogHint("line1\n\x1b[31mERR failed to connect\x1b[0m\n") === "ERR failed to connect"
+      );
+
+      /* ── tar.gz 추출 ── */
+      const macTarEntry = Buffer.concat([
+        makeTarEntry("dir/other.txt", Buffer.from("x")),
+        makeTarEntry("./cloudflared", Buffer.from("fake-mac-binary")),
+        Buffer.alloc(1024, 0)
+      ]);
+      const extracted = tunnelModule.extractCloudflaredFromTarGz(zlib_.gzipSync(macTarEntry));
+      check(
+        "macOS .tgz 에서 cloudflared 실행 파일을 꺼낸다",
+        extracted !== null && extracted.toString("utf8") === "fake-mac-binary"
+      );
+      check(
+        "압축이 깨지거나 cloudflared 가 없으면 null 을 돌려준다",
+        tunnelModule.extractCloudflaredFromTarGz(Buffer.from("not a gzip")) === null &&
+          tunnelModule.extractCloudflaredFromTarGz(zlib_.gzipSync(makeTarEntry("other", Buffer.from("y")))) === null
+      );
+
+      /* ── 자동 다운로드 · 실행 상태 전환 ── */
+      const binDir = await newBinDir();
+      const fakeBinary = Buffer.from("fake-cloudflared-binary");
+      const fetchCalls: string[] = [];
+      const fetchImpl = async (url: string | URL | Request) => {
+        fetchCalls.push(String(url));
+        return okResponse(fakeBinary);
+      };
+      const statesA: TunnelStateDto[] = [];
+      const spawnA = makeSpawn();
+      const tunnelA = newTunnel({
+        binDir,
+        platform: "win32",
+        arch: "x64",
+        fetchImpl,
+        spawnImpl: spawnA.spawn,
+        downloadTimeoutMs: 2000,
+        startupTimeoutMs: 1500,
+        killTimeoutMs: 200
+      });
+      tunnelA.onStateChange((state) => statesA.push({ ...state }));
+      await tunnelA.start(47800);
+      check(
+        "도구가 없으면 터널 도구 준비 중… → 외부 주소 만드는 중… 순서로 상태가 바뀐다",
+        statesA.map((state) => state.status).join(",") === "downloading,starting" &&
+          statesA[0].message === "터널 도구 준비 중…" &&
+          statesA[1].message === "외부 주소 만드는 중…",
+        statesA.map((state) => `${state.status}:${state.message}`).join(" | ")
+      );
+      check(
+        "내려받은 도구를 userData/bin 위치에 저장한다",
+        fs.existsSync(path.join(binDir, "cloudflared-windows-amd64.exe")) &&
+          fs.readFileSync(path.join(binDir, "cloudflared-windows-amd64.exe"), "utf8") === "fake-cloudflared-binary" &&
+          tunnelA.binaryPath() === path.join(binDir, "cloudflared-windows-amd64.exe")
+      );
+      check(
+        "공식 최신 다운로드 주소로 한 번 요청한다",
+        fetchCalls.length === 1 &&
+          fetchCalls[0] === "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
+        fetchCalls.join(",")
+      );
+      const handleA = spawnA.records[0];
+      check(
+        "cloudflared tunnel --url http://127.0.0.1:<port> --no-autoupdate 로 실행한다",
+        Boolean(handleA) &&
+          handleA.command === path.join(binDir, "cloudflared-windows-amd64.exe") &&
+          JSON.stringify(handleA.args) ===
+            JSON.stringify(["tunnel", "--url", "http://127.0.0.1:47800", "--no-autoupdate", "--metrics", "127.0.0.1:0"]),
+        JSON.stringify(handleA?.args)
+      );
+      handleA.child.stdout.write("INF Thank you for trying Cloudflare Tunnel.\n");
+      handleA.child.stderr.write(
+        'ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": i/o timeout\n'
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      check(
+        "아직 주소가 없으면 starting 을 유지한다(오류 로그의 API 주소 무시)",
+        tunnelA.state().status === "starting" && tunnelA.state().url === null,
+        JSON.stringify(tunnelA.state())
+      );
+      handleA.child.stdout.write("INF |  https://gentle-test-42.trycloudflare.com  |\n");
+      const readyA = await waitForState(() => tunnelA.state(), "ready");
+      check(
+        "터널 주소가 나오면 ready 와 외부 접속 주소를 알려 준다",
+        readyA.status === "ready" &&
+          readyA.url === "https://gentle-test-42.trycloudflare.com" &&
+          readyA.message === "외부 접속 가능" &&
+          statesA[statesA.length - 1].status === "ready",
+        JSON.stringify(readyA)
+      );
+      await tunnelA.stop();
+      check(
+        "stop 하면 자식 프로세스를 끊고 idle 로 돌아간다",
+        handleA.child.killed === true && tunnelA.state().status === "idle" && tunnelA.state().url === null
+      );
+
+      /* ── 이미 받아 둔 도구는 다시 내려받지 않음 ── */
+      const statesB: TunnelStateDto[] = [];
+      const spawnB = makeSpawn();
+      const fetchCallsB: string[] = [];
+      const tunnelB = newTunnel({
+        binDir,
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: (async (url: string) => {
+          fetchCallsB.push(url);
+          return okResponse(fakeBinary);
+        }) as unknown as typeof fetch,
+        spawnImpl: spawnB.spawn,
+        downloadTimeoutMs: 2000,
+        startupTimeoutMs: 1500,
+        killTimeoutMs: 200
+      });
+      tunnelB.onStateChange((state) => statesB.push({ ...state }));
+      await tunnelB.start(47801);
+      check(
+        "도구가 이미 있으면 내려받지 않고 바로 외부 주소 만드는 중… 으로 간다",
+        fetchCallsB.length === 0 &&
+          statesB.length === 1 &&
+          statesB[0].status === "starting" &&
+          statesB[0].message === "외부 주소 만드는 중…",
+        `${fetchCallsB.length}회 · ${statesB.map((state) => state.status).join(",")}`
+      );
+      spawnB.records[0].child.stderr.write("INF |  https://second-run-77.trycloudflare.com  |\n");
+      await waitForState(() => tunnelB.state(), "ready");
+      check("두 번째 실행도 주소를 받는다", tunnelB.state().url === "https://second-run-77.trycloudflare.com");
+
+      /* ── 실행 중 연결이 끊김 ── */
+      spawnB.records[0].exit(1, null);
+      const afterDrop = await waitForState(() => tunnelB.state(), "error");
+      check(
+        "실행 중 터널이 끊기면 error 와 이유를 알려 준다",
+        afterDrop.status === "error" && afterDrop.url === null && /끊어졌습니다/.test(afterDrop.message ?? ""),
+        afterDrop.message ?? ""
+      );
+
+      /* ── 시작 시간 초과 ── */
+      const spawnD = makeSpawn();
+      const tunnelD = newTunnel({
+        binDir,
+        platform: "win32",
+        arch: "x64",
+        fetchImpl,
+        spawnImpl: spawnD.spawn,
+        startupTimeoutMs: 120,
+        killTimeoutMs: 100
+      });
+      await tunnelD.start(47803);
+      const timedOut = await waitForState(() => tunnelD.state(), "error", 1500);
+      check(
+        "시간 안에 주소가 나오지 않으면 오류 안내와 함께 자식 프로세스를 끊는다",
+        timedOut.status === "error" &&
+          /외부 주소를 만들지 못했습니다/.test(timedOut.message ?? "") &&
+          spawnD.records[0].child.killed === true,
+        timedOut.message ?? ""
+      );
+
+      /* ── 다운로드 실패 ── */
+      const spawnE = makeSpawn();
+      const tunnelE = newTunnel({
+        binDir: await newBinDir(),
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: (async () => ({ ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) })) as unknown as typeof fetch,
+        spawnImpl: spawnE.spawn
+      });
+      await tunnelE.start(47804);
+      const failedDownload = tunnelE.state();
+      check(
+        "다운로드 실패(HTTP 503)는 error 로 알리고 실행하지 않는다",
+        failedDownload.status === "error" && /HTTP 503/.test(failedDownload.message ?? "") && spawnE.records.length === 0,
+        failedDownload.message ?? ""
+      );
+      const tunnelNet = newTunnel({
+        binDir: await newBinDir(),
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: (async () => {
+          throw new TypeError("fetch failed");
+        }) as unknown as typeof fetch,
+        spawnImpl: spawnE.spawn
+      });
+      await tunnelNet.start(47805);
+      check(
+        "인터넷에 연결하지 못하면 알아보기 쉬운 오류로 안내한다",
+        tunnelNet.state().status === "error" && /인터넷 연결을 확인/.test(tunnelNet.state().message ?? ""),
+        tunnelNet.state().message ?? ""
+      );
+
+      /* ── macOS .tgz 다운로드 ── */
+      const macBinDir = await newBinDir();
+      const macFetched: string[] = [];
+      const spawnMac = makeSpawn();
+      const tunnelMac = newTunnel({
+        binDir: macBinDir,
+        platform: "darwin",
+        arch: "arm64",
+        fetchImpl: (async (url: string) => {
+          macFetched.push(url);
+          return okResponse(zlib_.gzipSync(makeTarEntry("cloudflared", Buffer.from("mac-fake"))));
+        }) as unknown as typeof fetch,
+        spawnImpl: spawnMac.spawn,
+        startupTimeoutMs: 1000,
+        killTimeoutMs: 100
+      });
+      await tunnelMac.start(47806);
+      check(
+        "macOS 는 .tgz 를 풀어 cloudflared 실행 파일로 저장한다",
+        (macFetched[0] ?? "").endsWith("/cloudflared-darwin-arm64.tgz") &&
+          fs.existsSync(path.join(macBinDir, "cloudflared-darwin-arm64")) &&
+          fs.readFileSync(path.join(macBinDir, "cloudflared-darwin-arm64"), "utf8") === "mac-fake",
+        macFetched.join(",")
+      );
+      await tunnelMac.stop();
+
+      /* ── 방 호스트 연동: 터널 주소 → SKR- 코드 자동 갱신 ── */
+      const root = await fsp.mkdtemp(path.join(os.tmpdir(), "skripttool-tunnel-room-"));
+      tempDirs.push(root);
+      await fsp.writeFile(path.join(root, "main.sk"), 'on load:\n  broadcast "hi"\n', "utf8");
+      const host = new hostModule.RoomHostServer({ root, password: "secret123", port: 47860 });
+      const hostStates: HostStateLite[] = [];
+      host.onStateChange((state) => hostStates.push(state));
+      const initial = await host.start();
+      const tunnelUrl = "https://gentle-test-42.trycloudflare.com";
+      const withTunnel = host.setPublicAddress(tunnelUrl);
+      const tunnelCode = protocolModule.decodeRoomCode(withTunnel.state.code);
+      check(
+        "터널 주소를 넣으면 SKR- 방 코드가 https·443 주소로 바뀐다",
+        withTunnel.ok &&
+          withTunnel.state.address === tunnelUrl &&
+          withTunnel.state.publicAddress === tunnelUrl &&
+          tunnelCode.ok &&
+          tunnelCode.address.host === "gentle-test-42.trycloudflare.com" &&
+          tunnelCode.address.port === 443 &&
+          tunnelCode.address.secure === true &&
+          withTunnel.state.code !== initial.code,
+        JSON.stringify(tunnelCode)
+      );
+      check(
+        "터널 주소가 바뀌면 방장 화면 상태 변경 알림이 나간다",
+        hostStates.length >= 2 && hostStates[hostStates.length - 1].address === tunnelUrl
+      );
+      const reverted = host.setPublicAddress(null);
+      check(
+        "터널을 끄면 방 코드가 같은 와이파이 주소로 되돌아간다",
+        reverted.ok &&
+          reverted.state.publicAddress === null &&
+          reverted.state.address !== null &&
+          !reverted.state.address.startsWith(tunnelUrl) &&
+          reverted.state.code !== withTunnel.state.code,
+        `${reverted.state.address}`
+      );
+      await host.stop();
+
+      /* ── 앱 배선 · 화면 ── */
+      const mainSource = fs.readFileSync(path.resolve(process.cwd(), "electron/main.cts"), "utf8");
+      const preloadSource = fs.readFileSync(path.resolve(process.cwd(), "electron/preload.cts"), "utf8");
+      const hostDialogSource = fs.readFileSync(path.resolve(process.cwd(), "src/room/RoomHostDialog.tsx"), "utf8");
+      const roomUiSource = fs.readFileSync(path.resolve(process.cwd(), "src/room/roomUi.ts"), "utf8");
+      const stylesSource = fs.readFileSync(path.resolve(process.cwd(), "src/styles.css"), "utf8");
+      const readmeSource = fs.readFileSync(path.resolve(process.cwd(), "README.md"), "utf8");
+      const historyPath = path.resolve(process.cwd(), "docs/release-history.md");
+      const historySource = fs.existsSync(historyPath) ? fs.readFileSync(historyPath, "utf8") : "";
+
+      check(
+        "main 이 자동 터널 모듈·IPC·방 열기 터널 옵션을 연결한다",
+        mainSource.includes("roomTunnel.cjs") &&
+          mainSource.includes('"room:hostTunnel"') &&
+          mainSource.includes("input?.tunnel") &&
+          mainSource.includes("ensureRoomTunnel") &&
+          mainSource.includes("applyHostAddressFromTunnel")
+      );
+      check(
+        "방을 닫거나 앱을 종료할 때 터널 자식 프로세스를 정리한다",
+        /room:hostStop[\s\S]{0,600}roomTunnel[\s\S]{0,60}\.stop\(\)/.test(mainSource) &&
+          /before-quit[\s\S]{0,400}roomTunnel\?\.killNow\(\)/.test(mainSource)
+      );
+      check(
+        "preload 가 hostSetTunnel 을 렌더러에 노출한다",
+        preloadSource.includes("hostSetTunnel") && preloadSource.includes("room:hostTunnel")
+      );
+      check(
+        "방 열기 모달이 수동 외부 주소 대신 자동 터널을 기본으로 제공한다",
+        hostDialogSource.includes("다른 네트워크도 접속 (자동 터널)") &&
+          hostDialogSource.includes("같은 와이파이만") &&
+          hostDialogSource.includes("고급: 외부 주소 직접 입력") &&
+          hostDialogSource.includes('useState<"auto" | "lan">("auto")') &&
+          hostDialogSource.includes("tunnel: tunnelMode === \"auto\"")
+      );
+      check(
+        "터널 상태별 문구와 스타일이 있다",
+        ["터널 도구 준비 중…", "외부 주소 만드는 중…", "외부 접속 가능", "외부 주소를 만들지 못했습니다"].every((text) =>
+          roomUiSource.includes(text)
+        ) &&
+          stylesSource.includes(".room-tunnel-card") &&
+          stylesSource.includes(".room-tunnel-url") &&
+          stylesSource.includes(".room-advanced")
+      );
+      check(
+        "README·릴리스 내역에 v2.15.1 자동 터널 안내가 있다",
+        readmeSource.includes("## v2.15.1 — 원클릭 자동 터널") &&
+          readmeSource.includes("다른 네트워크도 접속 (자동 터널)") &&
+          readmeSource.includes("docs/release-history.md") &&
+          historySource.includes("## v2.15.1") &&
+          historySource.includes("cloudflared")
+      );
+
+      const baseHost = {
+        running: true,
+        roomId: "r1",
+        roomName: "테스트 방",
+        rootPath: "C:\\scripts",
+        rootName: "scripts",
+        port: 47800,
+        lanAddresses: ["http://192.168.0.12:47800"],
+        address: "http://192.168.0.12:47800",
+        publicAddress: null,
+        secure: false,
+        code: "SKR-abc",
+        password: "ABCD2345",
+        defaultPermission: "write" as const,
+        nickname: "방장",
+        participants: [
+          { id: "host", nickname: "방장", permission: "write" as const, joinedAt: new Date().toISOString(), lastSeen: new Date().toISOString(), isHost: true }
+        ],
+        startedAt: new Date().toISOString()
+      };
+      const renderHostDialog = (hostState: unknown) =>
+        renderToStaticMarkup(
+          React.createElement(RoomHostDialog, {
+            open: true,
+            hostState: hostState as RoomHostStateDto | null,
+            currentProject: null,
+            onClose: () => undefined,
+            onStart: async () => ({ ok: true }),
+            onStop: async () => undefined,
+            onSetPublicAddress: async () => undefined,
+            onSetTunnel: async () => ({ ok: true }),
+            onSetPermission: async () => undefined,
+            onKick: async () => undefined,
+            onStatus: () => undefined
+          })
+        );
+
+      const openDialog = renderHostDialog(null);
+      check(
+        "방 열기 모달은 자동 터널(기본)과 같은 와이파이만·고급 수동 입력을 제공한다",
+        openDialog.includes("다른 네트워크도 접속 (자동 터널)") &&
+          openDialog.includes("같은 와이파이만") &&
+          openDialog.includes("고급: 외부 주소 직접 입력") &&
+          openDialog.includes("방 열기")
+      );
+
+      const downloading = renderHostDialog({
+        ...baseHost,
+        tunnel: { status: "downloading", url: null, message: "터널 도구 준비 중…" }
+      });
+      const starting = renderHostDialog({
+        ...baseHost,
+        tunnel: { status: "starting", url: null, message: "외부 주소 만드는 중…" }
+      });
+      const readyHost = {
+        ...baseHost,
+        address: tunnelUrl,
+        publicAddress: tunnelUrl,
+        secure: true,
+        tunnel: { status: "ready", url: tunnelUrl, message: "외부 접속 가능" }
+      };
+      const ready = renderHostDialog(readyHost);
+      const failed = renderHostDialog({
+        ...baseHost,
+        tunnel: { status: "error", url: null, message: "인터넷 연결을 확인해 주세요." }
+      });
+      const idle = renderHostDialog({ ...baseHost, tunnel: { status: "idle", url: null, message: null } });
+
+      check(
+        "모달이 터널 도구 준비 중… 상태와 취소 버튼을 보여 준다",
+        downloading.includes("터널 도구 준비 중…") && downloading.includes("취소")
+      );
+      check("모달이 외부 주소 만드는 중… 상태를 보여 준다", starting.includes("외부 주소 만드는 중…"));
+      check(
+        "모달이 외부 접속 가능·터널 주소·자동 터널 끄기를 보여 준다",
+        ready.includes("외부 접속 가능") &&
+          ready.includes(tunnelUrl) &&
+          ready.includes("자동 터널 끄기") &&
+          ready.includes("초대 문구 복사")
+      );
+      check(
+        "오류 상태는 이유와 다시 시도 버튼을 보여 준다",
+        failed.includes("외부 주소를 만들지 못했습니다") &&
+          failed.includes("인터넷 연결을 확인해 주세요.") &&
+          failed.includes("다시 시도")
+      );
+      check(
+        "터널이 꺼져 있으면 다시 켜는 버튼을 보여 준다",
+        idle.includes("자동 터널 꺼짐") && idle.includes("다른 네트워크에서도 접속 허용")
+      );
+
+      const tunnelStrip = renderToStaticMarkup(
+        React.createElement(RoomStatusBar, {
+          hostState: readyHost as RoomHostStateDto,
+          guestState: null,
+          onOpenHost: () => undefined,
+          onLeave: () => undefined
+        })
+      );
+      check("상단 방 상태 바에도 외부 접속 가능 상태가 보인다", tunnelStrip.includes("외부 접속 가능"));
+      const workingStrip = renderToStaticMarkup(
+        React.createElement(RoomStatusBar, {
+          hostState: {
+            ...baseHost,
+            tunnel: { status: "starting", url: null, message: "외부 주소 만드는 중…" }
+          } as RoomHostStateDto,
+          guestState: null,
+          onOpenHost: () => undefined,
+          onLeave: () => undefined
+        })
+      );
+      check(
+        "상단 방 상태 바에 외부 주소 만드는 중… 이 보인다",
+        workingStrip.includes("외부 주소 만드는 중…")
+      );
+    } finally {
+      for (const tunnel of openTunnels) {
+        await tunnel.stop().catch(() => undefined);
+      }
+      for (const dir of tempDirs) {
+        await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+  }
+}
+
 runServerVerification()
   .then(runServerConnectVerification)
   .then(runRoomVerification)
+  .then(runRoomTunnelVerification)
   .then(() => {
     console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
     if (failures > 0) {

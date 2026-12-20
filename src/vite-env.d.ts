@@ -229,6 +229,17 @@ type RoomParticipantDto = {
   isHost: boolean;
 };
 
+/** 자동 터널 상태 (v2.15.1) */
+type RoomTunnelStatusDto = "idle" | "downloading" | "starting" | "ready" | "error";
+
+type RoomTunnelStateDto = {
+  status: RoomTunnelStatusDto;
+  /** ready 일 때만 값이 있음. 예: https://abc-def.trycloudflare.com */
+  url: string | null;
+  /** 진행 문구 또는 오류 안내 */
+  message: string | null;
+};
+
 /** 방장(A컴) 화면이 쓰는 상태 */
 type RoomHostStateDto = {
   running: boolean;
@@ -249,6 +260,8 @@ type RoomHostStateDto = {
   nickname: string;
   participants: RoomParticipantDto[];
   startedAt: string;
+  /** 원클릭 자동 터널 진행 상황 (v2.15.1) */
+  tunnel?: RoomTunnelStateDto;
 };
 
 /** 참가자(B·C컴)가 받는 방 스냅샷 */
@@ -310,11 +323,14 @@ type RoomApiDto = {
     nickname?: string;
     permission?: RoomPermissionDto;
     publicAddress?: string | null;
+    /** true 면 방이 열린 뒤 자동 터널(cloudflared)을 시작 */
+    tunnel?: boolean;
     port?: number;
   }) => Promise<{ ok: boolean; message?: string; state: RoomHostStateDto | null }>;
   hostStop: () => Promise<RoomActionResultDto>;
   hostState: () => Promise<RoomHostStateDto | null>;
   hostSetPublicAddress: (address: string | null) => Promise<RoomActionResultDto>;
+  hostSetTunnel: (enabled: boolean) => Promise<RoomActionResultDto>;
   hostPermission: (id: string, permission: RoomPermissionDto) => Promise<RoomActionResultDto>;
   hostKick: (id: string) => Promise<RoomActionResultDto>;
   join: (input: { code: string; password: string; nickname: string }) => Promise<RoomJoinResultDto>;

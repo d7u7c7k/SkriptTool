@@ -32,10 +32,12 @@ import { reloadSkript, testRconConnection } from "./rcon.cjs";
 import { sanitizeRconEndpoint } from "./rconProtocol.cjs";
 import { RoomClient, pingRoom } from "./roomClient.cjs";
 import { RoomHostServer, type RoomHostState } from "./roomHost.cjs";
+import { RoomTunnel, type RoomTunnelState } from "./roomTunnel.cjs";
 import {
   createRoomPassword,
   formatRoomAddress,
   normalizeRoomRelativePath,
+  parseRoomAddress,
   roomPasswordProblem,
   type RoomPermission
 } from "./roomProtocol.cjs";
@@ -1338,11 +1340,86 @@ let roomHost: RoomHostServer | null = null;
 const roomClient = new RoomClient();
 /** 게스트 롱폴링 감시 해제 */
 let stopRoomWatch: (() => void) | null = null;
+/** 원클릭 자동 터널 (v2.15.1) — 방을 열 때만 만들어 둡니다 */
+let roomTunnel: RoomTunnel | null = null;
+/** 사용자가 고급 항목에 직접 넣은 외부 주소 (자동 터널을 끄면 이 주소로 돌아갑니다) */
+let manualPublicAddress: string | null = null;
+/** 지금 방 서버에 실제로 적용된 외부 주소 (중복 적용 방지) */
+let appliedPublicAddress: string | null = null;
 
 function sendToRenderer(channel: string, payload: unknown) {
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(channel, payload);
   }
+}
+
+/* ---------------- 원격 방 자동 터널 (v2.15.1) ---------------- */
+
+const IDLE_TUNNEL_STATE: RoomTunnelState = { status: "idle", url: null, message: null };
+
+function tunnelStateNow(): RoomTunnelState {
+  return roomTunnel?.state() ?? { ...IDLE_TUNNEL_STATE };
+}
+
+/** 렌더러가 받는 방장 상태 — 방 서버 상태 + 터널 진행 상황 */
+function roomHostView(state: RoomHostState): RoomHostState & { tunnel: RoomTunnelState } {
+  return { ...state, tunnel: tunnelStateNow() };
+}
+
+function currentRoomHostView(): (RoomHostState & { tunnel: RoomTunnelState }) | null {
+  return roomHost?.running ? roomHostView(roomHost.state()) : null;
+}
+
+function broadcastRoomHostState(): void {
+  const view = currentRoomHostView();
+  if (view) {
+    sendToRenderer("room:hostState", view);
+  }
+}
+
+/**
+ * 터널이 준비되면 방 코드·초대 문구가 외부 주소로 저절로 바뀌고, 끊기거나 끄면
+ * 사용자가 직접 넣은 주소(없으면 같은 와이파이 주소)로 되돌립니다.
+ */
+function applyHostAddressFromTunnel(tunnel: RoomTunnel): void {
+  const host = roomHost;
+  if (!host?.running) {
+    return;
+  }
+  const tunnelState = tunnel.state();
+  const desired = tunnelState.status === "ready" && tunnelState.url ? tunnelState.url : manualPublicAddress;
+  if (desired !== appliedPublicAddress) {
+    const result = host.setPublicAddress(desired);
+    if (result.ok) {
+      appliedPublicAddress = desired;
+    } else if (desired !== null) {
+      // 터널 주소가 해석되지 않으면 수동 주소(또는 LAN)로 돌아갑니다.
+      const fallback = host.setPublicAddress(manualPublicAddress);
+      appliedPublicAddress = fallback.ok ? manualPublicAddress : null;
+    }
+  }
+  broadcastRoomHostState();
+}
+
+function ensureRoomTunnel(): RoomTunnel {
+  if (!roomTunnel) {
+    const tunnel = new RoomTunnel({ binDir: path.join(app.getPath("userData"), "bin") });
+    tunnel.onStateChange(() => applyHostAddressFromTunnel(tunnel));
+    roomTunnel = tunnel;
+  }
+  return roomTunnel;
+}
+
+/** 고급 항목의 수동 외부 주소 검사 (빈 값은 null = 같은 와이파이 주소) */
+function parseManualPublicAddress(input: string | null): { ok: true; value: string | null } | { ok: false; message: string } {
+  if (!input || !input.trim()) {
+    return { ok: true, value: null };
+  }
+  const parsed = parseRoomAddress(input);
+  if (!parsed.ok) {
+    return { ok: false, message: parsed.message };
+  }
+  return { ok: true, value: input.trim() };
 }
 
 /** 호스트 앱에서 파일을 바꿨으면 방 참가자에게 알립니다(참가자 화면의 파일·트리 갱신). */
@@ -1482,11 +1559,13 @@ ipcMain.handle(
       nickname?: string;
       permission?: RoomPermission;
       publicAddress?: string | null;
+      /** true 면 방이 열린 뒤 외부 접속용 임시 터널(cloudflared)을 자동으로 시작합니다 (v2.15.1) */
+      tunnel?: boolean;
       port?: number;
     }
   ) => {
     if (roomHost?.running) {
-      return { ok: false, message: "이미 방을 열고 있습니다. 먼저 방을 닫아 주세요.", state: roomHost.state() };
+      return { ok: false, message: "이미 방을 열고 있습니다. 먼저 방을 닫아 주세요.", state: currentRoomHostView() };
     }
     if (roomClient.connected) {
       return { ok: false, message: "방에 접속 중에는 새 방을 열 수 없습니다. 먼저 방에서 나가 주세요.", state: null };
@@ -1521,7 +1600,9 @@ ipcMain.handle(
       throw error;
     }
     roomHost = host;
-    host.onStateChange((next) => sendToRenderer("room:hostState", next));
+    manualPublicAddress = input?.publicAddress?.trim() || null;
+    appliedPublicAddress = manualPublicAddress;
+    host.onStateChange((next) => sendToRenderer("room:hostState", roomHostView(next)));
     // 참가자가 고친 파일을 방장(A컴) 화면에도 알립니다.
     // 방장 자신이 한 일(by 없음)은 이미 화면에 반영되어 있어 보내지 않습니다.
     const forward = new Set(["file-changed", "file-created", "file-deleted", "file-renamed", "folder-created", "tree-changed"]);
@@ -1531,27 +1612,94 @@ ipcMain.handle(
       }
       sendToRenderer("room:event", { ...event, hostRoom: true, roomRoot: host.root });
     });
-    return { ok: true, state };
+
+    // 새 방을 열 때마다 이전 터널은 정리하고, 요청했으면 새로 시작합니다.
+    const tunnel = ensureRoomTunnel();
+    await tunnel.stop();
+    if (input?.tunnel && state.port) {
+      void tunnel.start(state.port);
+    }
+    return { ok: true, state: roomHostView(state) };
   }
 );
 
 ipcMain.handle("room:hostStop", async () => {
   const host = roomHost;
   roomHost = null;
+  manualPublicAddress = null;
+  appliedPublicAddress = null;
+  if (roomTunnel) {
+    await roomTunnel.stop();
+  }
   if (!host) {
     return { ok: true, message: "열려 있는 방이 없습니다.", state: null };
   }
   await host.stop();
-  return { ok: true, message: "방을 닫았습니다. 참가자 연결도 정리했습니다.", state: null };
+  return { ok: true, message: "방을 닫았습니다. 참가자 연결과 자동 터널을 정리했습니다.", state: null };
 });
 
-ipcMain.handle("room:hostState", () => (roomHost?.running ? roomHost.state() : null));
+ipcMain.handle("room:hostState", () => currentRoomHostView());
+
+/** 자동 터널 켜기/끄기 (v2.15.1) */
+ipcMain.handle("room:hostTunnel", async (_event, enabled: boolean) => {
+  const port = roomHost?.running ? roomHost.state().port : null;
+  if (!roomHost?.running || !port) {
+    return { ok: false, message: "방이 열려 있지 않습니다.", state: null };
+  }
+  const tunnel = ensureRoomTunnel();
+  if (enabled) {
+    const now = tunnel.state();
+    if (now.status === "ready" || now.status === "starting" || now.status === "downloading") {
+      return {
+        ok: true,
+        message: now.message ?? "외부 주소를 준비하고 있습니다.",
+        state: currentRoomHostView()
+      };
+    }
+    void tunnel.start(port);
+    return {
+      ok: true,
+      message: "다른 네트워크에서도 접속할 수 있게 외부 주소를 만들기 시작했습니다.",
+      state: currentRoomHostView()
+    };
+  }
+  await tunnel.stop();
+  const result = roomHost.setPublicAddress(manualPublicAddress);
+  if (result.ok) {
+    appliedPublicAddress = manualPublicAddress;
+  }
+  broadcastRoomHostState();
+  return {
+    ok: true,
+    message: manualPublicAddress
+      ? "자동 터널을 껐습니다. 직접 입력한 외부 주소로 돌아갑니다."
+      : "자동 터널을 껐습니다. 같은 와이파이(LAN) 주소로 돌아갑니다.",
+    state: currentRoomHostView()
+  };
+});
 
 ipcMain.handle("room:hostSetPublicAddress", (_event, address: string | null) => {
   if (!roomHost?.running) {
     return { ok: false, message: "방이 열려 있지 않습니다.", state: null };
   }
-  return roomHost.setPublicAddress(address);
+  const parsed = parseManualPublicAddress(address);
+  if (!parsed.ok) {
+    return { ok: false, message: parsed.message, state: currentRoomHostView() };
+  }
+  manualPublicAddress = parsed.value;
+  const tunnel = tunnelStateNow();
+  if (tunnel.status === "ready" && tunnel.url) {
+    return {
+      ok: true,
+      message: "자동 터널이 켜져 있어 지금은 터널 주소를 씁니다. 자동 터널을 끄면 입력한 주소로 바뀝니다.",
+      state: currentRoomHostView()
+    };
+  }
+  const result = roomHost.setPublicAddress(manualPublicAddress);
+  if (result.ok) {
+    appliedPublicAddress = manualPublicAddress;
+  }
+  return { ...result, state: roomHostView(result.state) };
 });
 
 ipcMain.handle("room:hostPermission", (_event, id: string, permission: RoomPermission) => {
@@ -1693,6 +1841,8 @@ app.on("before-quit", () => {
   stopRoomWatch?.();
   stopRoomWatch = null;
   void roomClient.leave().catch(() => undefined);
+  // 자동 터널 자식 프로세스(cloudflared)가 앱 종료 뒤에도 남지 않게 즉시 끊습니다.
+  roomTunnel?.killNow();
   const host = roomHost;
   roomHost = null;
   void host?.stop().catch(() => undefined);

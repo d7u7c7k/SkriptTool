@@ -51,6 +51,7 @@ export function useRoom(options: { onStatus: (message: string) => void; onDroppe
       nickname: string;
       permission: "write" | "read";
       publicAddress: string | null;
+      tunnel: boolean;
     }) => {
       const api = window.skriptApi;
       if (!api?.room) {
@@ -60,7 +61,9 @@ export function useRoom(options: { onStatus: (message: string) => void; onDroppe
       if (result.ok && result.state) {
         setHostState(result.state);
         statusRef.current(
-          `방을 열었습니다 · ${result.state.roomName} · 참가자는 방 코드와 비밀번호로 들어옵니다.`
+          input.tunnel
+            ? `방을 열었습니다 · ${result.state.roomName} · 외부 주소를 만드는 중입니다.`
+            : `방을 열었습니다 · ${result.state.roomName} · 참가자는 방 코드와 비밀번호로 들어옵니다.`
         );
       } else if (!result.ok) {
         statusRef.current(result.message ?? "방을 열지 못했습니다.");
@@ -86,6 +89,20 @@ export function useRoom(options: { onStatus: (message: string) => void; onDroppe
       return null;
     }
     const result = await api.room.hostSetPublicAddress(address);
+    if (result.state) {
+      setHostState(result.state);
+    }
+    statusRef.current(result.message ?? "");
+    return result;
+  }, []);
+
+  /** 자동 터널 켜기/끄기 (v2.15.1) */
+  const setTunnel = useCallback(async (enabled: boolean) => {
+    const api = window.skriptApi;
+    if (!api?.room) {
+      return { ok: false, message: "원격 방은 데스크톱 앱에서만 쓸 수 있습니다.", state: null };
+    }
+    const result = await api.room.hostSetTunnel(enabled);
     if (result.state) {
       setHostState(result.state);
     }
@@ -140,6 +157,7 @@ export function useRoom(options: { onStatus: (message: string) => void; onDroppe
     startHost,
     stopHost,
     setPublicAddress,
+    setTunnel,
     setParticipantPermission,
     kickParticipant,
     join,

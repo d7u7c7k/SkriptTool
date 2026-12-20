@@ -1,5 +1,5 @@
-import { AlertTriangle, Clock3, KeyRound, LogIn, Lock, RadioTower, Users, Wifi, X } from "lucide-react";
-import { permissionLabel } from "./roomUi";
+import { AlertTriangle, Clock3, Globe, KeyRound, Loader2, LogIn, Lock, RadioTower, Users, Wifi, X } from "lucide-react";
+import { permissionLabel, tunnelStatusLabel } from "./roomUi";
 
 type Props = {
   hostState: RoomHostStateDto | null;
@@ -33,6 +33,26 @@ export function RoomStatusBar({ hostState, guestState, onOpenHost, onLeave }: Pr
           <span className="room-strip-meta" title={hostState?.rootPath}>
             <Wifi size={12} /> {hostState?.address ?? "—"}
           </span>
+          {hostState?.tunnel && hostState.tunnel.status !== "idle" && (
+            <span
+              className={`room-strip-meta room-tunnel-pill ${hostState.tunnel.status}`}
+              title={hostState.tunnel.message ?? tunnelStatusLabel(hostState.tunnel.status)}
+            >
+              {hostState.tunnel.status === "ready" ? (
+                <>
+                  <Globe size={12} /> {tunnelStatusLabel(hostState.tunnel.status)}
+                </>
+              ) : hostState.tunnel.status === "downloading" || hostState.tunnel.status === "starting" ? (
+                <>
+                  <Loader2 size={12} className="spin" /> {tunnelStatusLabel(hostState.tunnel.status)}
+                </>
+              ) : (
+                <>
+                  <AlertTriangle size={12} /> 자동 터널 오류
+                </>
+              )}
+            </span>
+          )}
           <span className="room-strip-spacer" />
           <button className="mini-btn" onClick={onOpenHost}>
             <KeyRound size={12} /> 코드·비번 보기

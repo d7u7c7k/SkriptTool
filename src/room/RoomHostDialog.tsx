@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Crown,
   Globe,
@@ -9,13 +10,23 @@ import {
   Lock,
   RadioTower,
   RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
   UserMinus,
   Users,
   Wifi,
   X
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { copyText, groupRoomCode, permissionLabel, randomRoomPassword, timeLabel } from "./roomUi";
+import {
+  copyText,
+  groupRoomCode,
+  permissionLabel,
+  randomRoomPassword,
+  timeLabel,
+  tunnelStatusHint,
+  tunnelStatusLabel
+} from "./roomUi";
 
 type Props = {
   open: boolean;
@@ -31,19 +42,24 @@ type Props = {
     nickname: string;
     permission: "write" | "read";
     publicAddress: string | null;
+    tunnel: boolean;
   }) => Promise<{ ok: boolean; message?: string }>;
   onStop: () => Promise<void>;
   onSetPublicAddress: (address: string | null) => Promise<unknown>;
+  /** 자동 터널 켜기/끄기 (v2.15.1) */
+  onSetTunnel: (enabled: boolean) => Promise<{ ok: boolean; message?: string; state?: RoomHostStateDto | null } | undefined>;
   onSetPermission: (id: string, permission: "write" | "read") => Promise<void>;
   onKick: (id: string) => Promise<void>;
   onStatus: (message: string) => void;
 };
 
 /**
- * 방 열기(호스팅) 모달 — v2.14 의 짧은 안내 + 강조 스타일을 따릅니다.
+ * 방 열기(호스팅) 모달 — v2.15.1 에서 "외부 주소 직접 입력" 대신 **원클릭 자동 터널**을 기본으로 씁니다.
  *
- * 1) 방을 열기 전: 공유 폴더 · 방 이름 · 비밀번호 · 기본 권한 · 닉네임 · (선택) 외부 주소
- * 2) 방을 연 뒤: 방 코드/비밀번호 복사, 접속 주소, 참가자 목록(권한 변경·강퇴), 방 닫기
+ * 1) 방을 열기 전: 공유 폴더 · 방 이름 · 비밀번호 · 기본 권한 · 닉네임 · 외부 접속 방식(자동 터널[기본] / 같은 와이파이만)
+ *    - 고급(접힘): 외부 주소 직접 입력 (터널·포트포워딩을 직접 준비한 경우)
+ * 2) 방을 연 뒤: 방 코드/비밀번호 복사, 접속 주소, 자동 터널 상태(준비 중 → 만드는 중 → 외부 접속 가능),
+ *    참가자 목록(권한 변경·강퇴), 방 닫기
  */
 export function RoomHostDialog({
   open,
@@ -53,6 +69,7 @@ export function RoomHostDialog({
   onStart,
   onStop,
   onSetPublicAddress,
+  onSetTunnel,
   onSetPermission,
   onKick,
   onStatus
@@ -63,12 +80,16 @@ export function RoomHostDialog({
   const [password, setPassword] = useState("");
   const [permission, setPermission] = useState<"write" | "read">("write");
   const [publicAddress, setPublicAddress] = useState("");
-  const [busy, setBusy] = useState<"start" | "stop" | "address" | null>(null);
+  /** 외부 접속 방식 — 기본은 "다른 네트워크에서도 접속"(자동 터널) */
+  const [tunnelMode, setTunnelMode] = useState<"auto" | "lan">("auto");
+  const [busy, setBusy] = useState<"start" | "stop" | "address" | "tunnel" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [addressDraft, setAddressDraft] = useState("");
 
   const running = Boolean(hostState?.running);
+  const tunnel = hostState?.tunnel ?? { status: "idle" as const, url: null, message: null };
+  const tunnelWorking = tunnel.status === "downloading" || tunnel.status === "starting";
 
   useEffect(() => {
     if (!open || running) {
@@ -81,6 +102,7 @@ export function RoomHostDialog({
     setNickname("방장");
     setPermission("write");
     setPublicAddress("");
+    setTunnelMode("auto");
   }, [open, running, currentProject?.path, currentProject?.name]);
 
   useEffect(() => {
@@ -88,6 +110,7 @@ export function RoomHostDialog({
       return;
     }
     setAddressDraft(hostState?.publicAddress ?? "");
+    setError(null);
   }, [open, running, hostState?.publicAddress]);
 
   if (!open) {
@@ -135,7 +158,9 @@ export function RoomHostDialog({
         password: password.trim(),
         nickname: nickname.trim() || "방장",
         permission,
-        publicAddress: publicAddress.trim() || null
+        // 자동 터널을 쓰면 수동 외부 주소는 쓰지 않습니다.
+        publicAddress: tunnelMode === "lan" ? publicAddress.trim() || null : null,
+        tunnel: tunnelMode === "auto"
       });
       if (!result.ok) {
         setError(result.message ?? "방을 열지 못했습니다.");
@@ -159,8 +184,26 @@ export function RoomHostDialog({
 
   const applyAddress = async () => {
     setBusy("address");
+    setError(null);
     try {
       await onSetPublicAddress(addressDraft.trim() || null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "외부 주소를 바꾸지 못했습니다.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const changeTunnel = async (enabled: boolean) => {
+    setBusy("tunnel");
+    setError(null);
+    try {
+      const result = await onSetTunnel(enabled);
+      if (result && !result.ok) {
+        setError(result.message ?? "자동 터널을 바꾸지 못했습니다.");
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "자동 터널을 바꾸지 못했습니다.");
     } finally {
       setBusy(null);
     }
@@ -271,18 +314,57 @@ export function RoomHostDialog({
               </div>
             </div>
 
-            <label className="field">
-              <span>외부 주소 (선택 · 같은 와이파이가 아니면)</span>
-              <input
-                value={publicAddress}
-                onChange={(event) => setPublicAddress(event.target.value)}
-                placeholder="예: abc.trycloudflare.com:443 — 터널·포트포워딩 주소"
-              />
-            </label>
-            <p className="room-hint">
-              <Wifi size={12} /> 같은 와이파이(공유기)에 있으면 주소를 비워 두세요. 방 코드에 이 컴퓨터의 내부 IP 가
-              자동으로 들어갑니다.
-            </p>
+            <div className="field">
+              <span>외부 접속 (같은 와이파이가 아닌 친구도 들어오게)</span>
+              <div className="room-permission">
+                <button
+                  type="button"
+                  className={`room-permission-btn ${tunnelMode === "auto" ? "active" : ""}`}
+                  onClick={() => setTunnelMode("auto")}
+                >
+                  <Globe size={14} /> 다른 네트워크도 접속 (자동 터널)
+                  <small>와이파이가 달라도 들어올 수 있는 임시 주소를 앱이 자동으로 만들어요. 설치·명령어 필요 없음</small>
+                </button>
+                <button
+                  type="button"
+                  className={`room-permission-btn ${tunnelMode === "lan" ? "active" : ""}`}
+                  onClick={() => setTunnelMode("lan")}
+                >
+                  <Wifi size={14} /> 같은 와이파이만
+                  <small>공유기에 연결된 친구만 들어와요. 도구를 내려받지 않습니다</small>
+                </button>
+              </div>
+            </div>
+
+            {tunnelMode === "auto" ? (
+              <p className="room-hint">
+                <ShieldCheck size={12} /> 방을 열면 인터넷에서 접속할 수 있는 임시 주소를 자동으로 만듭니다. 처음 한 번만 터널 도구를
+                내려받고, 방을 닫으면 주소도 바로 꺼집니다. 방 비밀번호·연속 실패 잠금 보호는 그대로입니다.
+              </p>
+            ) : (
+              <p className="room-hint">
+                <Wifi size={12} /> 같은 와이파이(공유기)에 있으면 주소를 비워 두세요. 방 코드에 이 컴퓨터의 내부 IP 가 자동으로
+                들어갑니다.
+              </p>
+            )}
+
+            <details className="room-advanced">
+              <summary>
+                <SlidersHorizontal size={12} /> 고급: 외부 주소 직접 입력 (터널·포트포워딩을 직접 준비한 경우)
+              </summary>
+              <label className="field">
+                <span>외부 주소{tunnelMode === "auto" ? " (자동 터널을 쓰면 적용되지 않음)" : " (선택)"}</span>
+                <input
+                  value={publicAddress}
+                  onChange={(event) => setPublicAddress(event.target.value)}
+                  disabled={tunnelMode === "auto"}
+                  placeholder="예: abc.trycloudflare.com:443 — 터널·포트포워딩 주소"
+                />
+              </label>
+              <p className="room-hint">
+                직접 준비한 외부 주소가 있으면 여기에 넣고 위에서 "같은 와이파이만"을 고른 뒤 방 코드에 담을 수 있습니다.
+              </p>
+            </details>
 
             {error && (
               <p className="room-error">
@@ -306,6 +388,11 @@ export function RoomHostDialog({
                 <span className="room-pill host">
                   <RadioTower size={12} /> 방 운영 중
                 </span>
+                {tunnel.status === "ready" && (
+                  <span className="room-pill tunnel">
+                    <Globe size={12} /> 외부 접속 가능
+                  </span>
+                )}
                 <strong>{hostState?.roomName}</strong>
                 <span className="room-code-folder" title={hostState?.rootPath}>
                   {hostState?.rootPath}
@@ -350,10 +437,55 @@ export function RoomHostDialog({
               </div>
             </section>
 
-            <section className="room-section">
+            <section className={`room-section room-tunnel-card ${tunnel.status}`} aria-label="자동 터널 상태">
               <h3>
-                <Globe size={13} /> 외부 주소 (터널·포트포워딩)
+                <Globe size={13} /> 다른 네트워크에서도 접속 (자동 터널)
               </h3>
+              <div className="room-tunnel-status" role="status" aria-live="polite">
+                {tunnel.status === "ready" ? (
+                  <CheckCircle2 size={15} />
+                ) : tunnelWorking ? (
+                  <Loader2 size={15} className="spin" />
+                ) : tunnel.status === "error" ? (
+                  <AlertTriangle size={15} />
+                ) : (
+                  <Wifi size={15} />
+                )}
+                <strong>{tunnelStatusLabel(tunnel.status)}</strong>
+                {tunnel.status === "ready" && tunnel.url && <code className="room-tunnel-url">{tunnel.url}</code>}
+              </div>
+              <p className="room-hint">{tunnelStatusHint(tunnel)}</p>
+              <div className="room-actions">
+                {tunnel.status === "ready" ? (
+                  <button className="ghost-btn" onClick={() => void changeTunnel(false)} disabled={busy !== null}>
+                    {busy === "tunnel" ? <Loader2 size={13} className="spin" /> : <X size={13} />} 자동 터널 끄기
+                  </button>
+                ) : tunnelWorking ? (
+                  <button className="ghost-btn" onClick={() => void changeTunnel(false)} disabled={busy !== null}>
+                    {busy === "tunnel" ? <Loader2 size={13} className="spin" /> : <X size={13} />} 취소
+                  </button>
+                ) : tunnel.status === "error" ? (
+                  <button className="primary-btn" onClick={() => void changeTunnel(true)} disabled={busy !== null}>
+                    {busy === "tunnel" ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} 다시 시도
+                  </button>
+                ) : (
+                  <button className="primary-btn" onClick={() => void changeTunnel(true)} disabled={busy !== null}>
+                    {busy === "tunnel" ? <Loader2 size={13} className="spin" /> : <Globe size={13} />} 다른 네트워크에서도 접속 허용
+                  </button>
+                )}
+              </div>
+              {tunnel.status === "ready" && (
+                <p className="room-hint">
+                  <ShieldCheck size={12} /> 방 코드와 초대 문구가 외부 접속 주소로 자동으로 바뀌었습니다. 자동 터널을 끄면 같은
+                  와이파이 주소로 돌아갑니다.
+                </p>
+              )}
+            </section>
+
+            <details className="room-advanced">
+              <summary>
+                <SlidersHorizontal size={13} /> 고급: 외부 주소 직접 입력 (터널·포트포워딩)
+              </summary>
               <div className="room-inline">
                 <input
                   value={addressDraft}
@@ -367,8 +499,15 @@ export function RoomHostDialog({
               </div>
               <p className="room-hint">
                 <KeyRound size={12} /> 주소를 바꾸면 방 코드가 새로 만들어집니다. 친구에게 새 코드를 다시 보내 주세요.
+                {tunnel.status === "ready" ? " 자동 터널이 켜져 있는 동안은 자동 터널 주소가 우선입니다." : ""}
               </p>
-            </section>
+            </details>
+
+            {error && (
+              <p className="room-error">
+                <AlertTriangle size={12} /> {error}
+              </p>
+            )}
 
             <section className="room-section">
               <h3>
