@@ -1197,7 +1197,7 @@ section("10. Electron 앱 메뉴·폴더 선택 안전장치");
     "폴더 선택 중 로딩 상태와 try/catch가 있다",
     dialogSource.includes("const [picking, setPicking] = useState(false)") &&
       dialogSource.includes("catch (failure)") &&
-      dialogSource.includes("finally {\n      setPicking(false);")
+      dialogSource.replace(/\r\n/g, "\n").includes("finally {\n      setPicking(false);")
   );
   check(
     "폴더 선택이 막혀도 메모리 프로젝트로 계속할 수 있다",
