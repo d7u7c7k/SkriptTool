@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   Award,
   BookOpen,
   Braces,
@@ -201,6 +202,35 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
     onStatus(`튜토리얼 ${step.id} 통과 · ${nextTutorialStepId(step.id) ? "다음 스텝이 열렸습니다." : "모든 미션을 클리어했습니다!"}`);
   }, [onStatus, open, passed, progress.completed, setProgress, step.id]);
 
+  /** Esc 로 에디터로 돌아가기 — 자동완성 목록·다른 입력 위젯이 Esc 를 먼저 쓰면 양보합니다. */
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      // Monaco 자동완성 팝업이 떠 있으면 첫 Esc 는 팝업을 닫는 데 씁니다.
+      if (document.querySelector(".suggest-widget.visible")) {
+        return;
+      }
+      // 에디터 밖의 입력 칸·선택 상자·편집 가능 영역은 그 위젯이 Esc 를 먼저 씁니다.
+      const target = event.target instanceof Element ? event.target : null;
+      const editable = target?.closest("input, textarea, select, [contenteditable='true']");
+      if (editable && !editable.closest(".monaco-editor")) {
+        return;
+      }
+      // 다른 모달 대화상자가 떠 있으면 그 대화상자가 먼저 닫히게 둡니다.
+      if (document.querySelector(".modal-backdrop")) {
+        return;
+      }
+      onClose();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [open, onClose]);
+
   if (!open) {
     return null;
   }
@@ -257,6 +287,15 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
   return (
     <div className="tutorial-overlay" role="dialog" aria-label="캠페인 튜토리얼" ref={overlayRef}>
       <header className="tutorial-top">
+        <button
+          type="button"
+          className="tutorial-back-btn"
+          onClick={onClose}
+          title="에디터로 돌아가기 (Esc)"
+          aria-label="에디터로 돌아가기"
+        >
+          <ArrowLeft size={14} /> 에디터로 돌아가기
+        </button>
         <div className="tutorial-heading">
           <span className="tutorial-badge">CAMPAIGN</span>
           <div>
@@ -286,7 +325,13 @@ export function TutorialView({ open, onClose, theme, settings, onStatus }: Props
             {progress.completed.length} / {tutorialSteps.length} 스텝 · {tutorialPercent(progress.completed)}%
           </span>
         </div>
-        <button className="icon-btn" title="튜토리얼 닫기" onClick={onClose}>
+        <button
+          type="button"
+          className="icon-btn"
+          title="에디터로 돌아가기 (Esc)"
+          aria-label="에디터로 돌아가기"
+          onClick={onClose}
+        >
           <X size={16} />
         </button>
       </header>

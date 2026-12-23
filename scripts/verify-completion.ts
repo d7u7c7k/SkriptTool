@@ -3713,7 +3713,7 @@ section("33. 문법 위키");
       styleSource.includes(selector)
     ) && styleSource.includes(".wiki-cat-chip.condition")
   );
-  check("패키지 버전이 2.15.1이다", pkg.version === "2.15.1", pkg.version);
+  check("패키지 버전이 2.15.2이다", pkg.version === "2.15.2", pkg.version);
   check("README에 문법 위키 안내가 있다", readSource("README.md").includes("문법 위키"));
 }
 
@@ -4461,7 +4461,7 @@ section("36. 설치 파일 빌드 안내");
     scripts?: Record<string, string>;
     build?: { artifactName?: string; directories?: { output?: string } };
   };
-  check("package.json 버전이 2.15.1이다", pkgForDist.version === "2.15.1", String(pkgForDist.version));
+  check("package.json 버전이 2.15.2이다", pkgForDist.version === "2.15.2", String(pkgForDist.version));
   check(
     "`dist` 는 NSIS 설치 파일을 만든다",
     /electron-builder --win nsis/.test(pkgForDist.scripts?.dist ?? "")
@@ -6646,10 +6646,257 @@ async function runRoomTunnelVerification() {
   }
 }
 
+// ── 46. 튜토리얼 나가기·타이틀바 · 방 주소 자동 재시도 (v2.15.2) ────────────
+async function runV2152Verification() {
+  section("46. 튜토리얼 나가기·타이틀바 · 방 주소 자동 재시도 (v2.15.2)");
+  {
+    const { createRequire } = require("node:module") as typeof import("node:module");
+    const requireFromRoot = createRequire(path.resolve(process.cwd(), "package.json"));
+    const readText = (relativePath: string): string => {
+      const target = path.resolve(process.cwd(), relativePath);
+      return fs.existsSync(target) ? fs.readFileSync(target, "utf8").replace(/\r\n/g, "\n") : "";
+    };
+    const cssRule = (css: string, selector: string): string => {
+      const start = css.indexOf(`${selector} {`);
+      if (start < 0) {
+        return "";
+      }
+      const end = css.indexOf("}", start);
+      return end < 0 ? "" : css.slice(start, end + 1);
+    };
+
+    /* ── 튜토리얼 오버레이: 타이틀바를 가리지 않고 '에디터로 돌아가기'·Esc 로 닫힌다 ── */
+    const styles = readText("src/styles.css");
+    const tutorialOverlayRule = cssRule(styles, ".tutorial-overlay");
+    check(
+      "튜토리얼 오버레이는 타이틀바 높이 아래에서 시작한다 (창 버튼 가림 방지)",
+      tutorialOverlayRule.includes("top: var(--titlebar-height);") &&
+        tutorialOverlayRule.includes("left: 0;") &&
+        tutorialOverlayRule.includes("right: 0;") &&
+        tutorialOverlayRule.includes("bottom: 0;") &&
+        !/\binset\s*:/.test(tutorialOverlayRule),
+      tutorialOverlayRule
+    );
+    const titlebarRule = cssRule(styles, ".app-titlebar");
+    check(
+      "타이틀바(z-index 70)가 튜토리얼 오버레이(z-index 60)와 스포트라이트보다 위에 있다",
+      titlebarRule.includes("position: relative;") &&
+        /z-index:\s*70;/.test(titlebarRule) &&
+        /z-index:\s*60;/.test(tutorialOverlayRule),
+      titlebarRule.slice(0, 200)
+    );
+
+    const tutorialView = readText("src/tutorial/TutorialView.tsx");
+    const topHeaderStart = tutorialView.indexOf('className="tutorial-top"');
+    const topHeaderEnd = tutorialView.indexOf("</header>", topHeaderStart);
+    const topHeader = topHeaderStart >= 0 && topHeaderEnd > topHeaderStart ? tutorialView.slice(topHeaderStart, topHeaderEnd) : "";
+    const headingIndex = topHeader.indexOf('className="tutorial-heading"');
+    const backButtonIndex = topHeader.indexOf('className="tutorial-back-btn"');
+    check(
+      "튜토리얼 상단 맨 왼쪽에 ArrowLeft + '에디터로 돌아가기' 버튼이 있다",
+      tutorialView.includes("ArrowLeft") &&
+        backButtonIndex > 0 &&
+        headingIndex > backButtonIndex &&
+        /<button[^>]*className="tutorial-back-btn"[^>]*onClick=\{onClose\}[^>]*>[\s\S]*?에디터로 돌아가기/.test(topHeader),
+      topHeader.slice(0, 260)
+    );
+    check(
+      "오른쪽 X 버튼도 '에디터로 돌아가기 (Esc)' 안내와 aria-label 을 갖는다",
+      /<button[^>]*className="icon-btn"[\s\S]{0,200}?title="에디터로 돌아가기 \(Esc\)"[\s\S]{0,200}?aria-label="에디터로 돌아가기"[\s\S]{0,200}?onClick=\{onClose\}/.test(
+        topHeader
+      ),
+      topHeader.slice(-260)
+    );
+    check(
+      "튜토리얼 나가기 버튼들이 눌려도 줄어들지 않는다 (flex-shrink: 0)",
+      /\.tutorial-back-btn\s*\{[^}]*flex:\s*0 0 auto;/.test(styles) && /\.tutorial-top \.icon-btn\s*\{[^}]*flex-shrink:\s*0;/.test(styles)
+    );
+    check(
+      "튜토리얼이 열려 있을 때 Esc 로 onClose 를 부르는 핸들러가 있다",
+      tutorialView.includes('addEventListener("keydown", handleEscape)') &&
+        tutorialView.includes('removeEventListener("keydown", handleEscape)') &&
+        tutorialView.includes('event.key !== "Escape" || event.defaultPrevented') &&
+        tutorialView.includes("onClose();")
+    );
+    check(
+      "Esc 핸들러는 자동완성 팝업·다른 입력 위젯·모달이 Esc 를 쓰면 닫지 않고 양보한다",
+      tutorialView.includes(".suggest-widget.visible") &&
+        tutorialView.includes("closest(\"input, textarea, select, [contenteditable='true']\")") &&
+        tutorialView.includes('editable.closest(".monaco-editor")') &&
+        tutorialView.includes(".modal-backdrop")
+    );
+
+    /* ── roomClient: ENOTFOUND · EAI_AGAIN 이면 2초 간격 최대 4회 자동 재시도 ── */
+    const roomClientSource = readText("electron/roomClient.cts");
+    check(
+      "roomClient 가 DNS 오류(ENOTFOUND·EAI_AGAIN)만 2초 간격 최대 4회 재시도하도록 작성됐다",
+      roomClientSource.includes("JOIN_DNS_RETRY_COUNT = 4") &&
+        roomClientSource.includes("JOIN_DNS_RETRY_DELAY_MS = 2_000") &&
+        roomClientSource.includes('code === "ENOTFOUND" || code === "EAI_AGAIN"') &&
+        roomClientSource.includes("await sleep(JOIN_DNS_RETRY_DELAY_MS)") &&
+        roomClientSource.includes("attempt <= JOIN_DNS_RETRY_COUNT")
+    );
+
+    type RetryClient = {
+      join: (input: { code: string; password: string; nickname: string }) => Promise<
+        | { ok: true; room: { id: string; name: string; rootName: string }; entries: string[] }
+        | { ok: false; message: string }
+      >;
+      leave: () => Promise<void>;
+    };
+    type RetryClientModule = {
+      RoomClient: new () => RetryClient;
+      JOIN_DNS_RETRY_COUNT: number;
+      JOIN_DNS_RETRY_DELAY_MS: number;
+    };
+    type ProtocolLite = {
+      encodeRoomCode: (payload: { v: number; h: string; p: number; s?: 1; r: string }) => string;
+    };
+    const clientModule = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomClient.cjs")) as RetryClientModule;
+    const protocol = requireFromRoot(path.resolve(process.cwd(), "dist-electron/roomProtocol.cjs")) as ProtocolLite;
+    const eventsModule = require("node:events") as typeof import("node:events");
+    const httpModule = require("node:http") as typeof import("node:http");
+    const Buffer_ = require("node:buffer").Buffer as typeof Buffer;
+
+    check(
+      "재시도 상수는 2초 간격 · 최대 4회다",
+      clientModule.JOIN_DNS_RETRY_COUNT === 4 && clientModule.JOIN_DNS_RETRY_DELAY_MS === 2000,
+      `count=${clientModule.JOIN_DNS_RETRY_COUNT}, delay=${clientModule.JOIN_DNS_RETRY_DELAY_MS}`
+    );
+
+    const retryCode = protocol.encodeRoomCode({ v: 1, h: "retry-test.invalid", p: 80, r: "dnsroom1" });
+    const fakeJoinBody = JSON.stringify({
+      ok: true,
+      token: "t",
+      room: { id: "dnsroom1", name: "재시도 방", rootName: "scripts" },
+      self: { id: "s1", nickname: "재시도", permission: "write", joinedAt: new Date().toISOString() },
+      entries: ["main.sk"],
+      config: null,
+      participants: [],
+      seq: 1
+    });
+
+    const originalHttpRequest = httpModule.request;
+    const realSetTimeout = globalThis.setTimeout;
+    const requestedDelays: number[] = [];
+    let attemptCount = 0;
+    let plan: Array<"ENOTFOUND" | "EAI_AGAIN" | "ECONNREFUSED" | "ok"> = [];
+
+    try {
+      // 실제 대기(2초×4)를 줄이면서 "2초 지연을 요청했는지"는 그대로 기록합니다.
+      (globalThis as unknown as { setTimeout: unknown }).setTimeout = (
+        handler: (...args: unknown[]) => void,
+        delay?: number,
+        ...rest: unknown[]
+      ) => {
+        if (delay === clientModule.JOIN_DNS_RETRY_DELAY_MS) {
+          requestedDelays.push(delay);
+          return realSetTimeout(handler, 10, ...rest);
+        }
+        return realSetTimeout(handler, delay, ...rest);
+      };
+
+      (httpModule as unknown as { request: unknown }).request = (...args: unknown[]) => {
+        const callback = args.find((arg) => typeof arg === "function") as ((response: unknown) => void) | undefined;
+        const request = new eventsModule.EventEmitter() as InstanceType<typeof eventsModule.EventEmitter> & {
+          write: (chunk: unknown) => void;
+          end: () => void;
+          destroy: (error?: Error) => void;
+        };
+        let destroyed = false;
+        request.write = () => undefined;
+        request.destroy = (error?: Error) => {
+          if (destroyed) {
+            return;
+          }
+          destroyed = true;
+          if (error) {
+            request.emit("error", error);
+          }
+        };
+        request.end = () => {
+          attemptCount += 1;
+          const outcome = plan.shift() ?? "ok";
+          realSetTimeout(() => {
+            if (destroyed) {
+              return;
+            }
+            if (outcome !== "ok") {
+              request.emit("error", Object.assign(new Error(`getaddrinfo ${outcome}`), { code: outcome }));
+              return;
+            }
+            const response = new eventsModule.EventEmitter() as InstanceType<typeof eventsModule.EventEmitter> & {
+              statusCode: number;
+            };
+            response.statusCode = 200;
+            callback?.(response);
+            response.emit("data", Buffer_.from(fakeJoinBody, "utf8"));
+            response.emit("end");
+          }, 0);
+        };
+        return request;
+      };
+
+      // 1) ENOTFOUND 두 번 뒤 세 번째에 성공 → 재시도로 입장
+      requestedDelays.length = 0;
+      attemptCount = 0;
+      plan = ["ENOTFOUND", "ENOTFOUND", "ok"];
+      const clientA = new clientModule.RoomClient();
+      const joinedAfterRetry = await clientA.join({ code: retryCode, password: "secret123", nickname: "재시도" });
+      check(
+        "ENOTFOUND 뒤 자동 재시도로 입장에 성공한다",
+        joinedAfterRetry.ok && joinedAfterRetry.room.name === "재시도 방" && attemptCount === 3,
+        `attempts=${attemptCount} ${JSON.stringify(joinedAfterRetry)}`
+      );
+      check(
+        "재시도는 2초 간격이고, 성공 전까지 두 번 기다린다",
+        requestedDelays.length === 2 && requestedDelays.every((delay) => delay === clientModule.JOIN_DNS_RETRY_DELAY_MS),
+        JSON.stringify(requestedDelays)
+      );
+      await clientA.leave();
+
+      // 2) EAI_AGAIN 이 계속되면 최초 1회 + 재시도 4회(총 5번) 뒤 실패
+      requestedDelays.length = 0;
+      attemptCount = 0;
+      plan = ["EAI_AGAIN", "EAI_AGAIN", "EAI_AGAIN", "EAI_AGAIN", "EAI_AGAIN", "ok"];
+      const clientB = new clientModule.RoomClient();
+      const exhausted = await clientB.join({ code: retryCode, password: "secret123", nickname: "재시도" });
+      check(
+        "EAI_AGAIN 은 최초 1회 + 4회 재시도(총 5번 시도, 2초 간격 4번) 뒤 실패한다",
+        !exhausted.ok &&
+          attemptCount === 1 + clientModule.JOIN_DNS_RETRY_COUNT &&
+          requestedDelays.length === clientModule.JOIN_DNS_RETRY_COUNT,
+        `attempts=${attemptCount} delays=${JSON.stringify(requestedDelays)} ${JSON.stringify(exhausted)}`
+      );
+      check(
+        "재시도가 모두 실패하면 '주소를 찾지 못했습니다' 안내를 그대로 보여 준다",
+        !exhausted.ok && exhausted.message.includes("주소를 찾지 못했습니다"),
+        exhausted.ok ? "" : exhausted.message
+      );
+
+      // 3) DNS 가 아닌 오류는 다시 시도하지 않는다
+      requestedDelays.length = 0;
+      attemptCount = 0;
+      plan = ["ECONNREFUSED", "ok"];
+      const clientC = new clientModule.RoomClient();
+      const refused = await clientC.join({ code: retryCode, password: "secret123", nickname: "재시도" });
+      check(
+        "ECONNREFUSED 같은 다른 오류는 재시도하지 않고 바로 알린다",
+        !refused.ok && attemptCount === 1 && requestedDelays.length === 0 && refused.message.includes("연결하지 못했습니다"),
+        `attempts=${attemptCount} delays=${JSON.stringify(requestedDelays)} ${JSON.stringify(refused)}`
+      );
+    } finally {
+      (httpModule as unknown as { request: unknown }).request = originalHttpRequest;
+      (globalThis as unknown as { setTimeout: unknown }).setTimeout = realSetTimeout;
+    }
+  }
+}
+
 runServerVerification()
   .then(runServerConnectVerification)
   .then(runRoomVerification)
   .then(runRoomTunnelVerification)
+  .then(runV2152Verification)
   .then(() => {
     console.log(`\n${failures === 0 ? "통과" : "실패"} · 검사 ${checks}개 중 ${checks - failures}개 통과`);
     if (failures > 0) {

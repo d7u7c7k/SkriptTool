@@ -65,8 +65,22 @@ type RawResponse = { status: number; json: Record<string, unknown> };
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 
+/**
+ * trycloudflare 임시 주소는 방이 막 열린 직후 DNS 전파가 늦어 ENOTFOUND/EAI_AGAIN 이
+ * 잠깐 납니다. 입장 요청은 이 오류일 때만 2초 간격으로 최대 4회 다시 시도합니다.
+ * (최초 1회 + 재시도 4회, 실패로 끝날 때까지 약 8초 대기)
+ */
+export const JOIN_DNS_RETRY_COUNT = 4;
+export const JOIN_DNS_RETRY_DELAY_MS = 2_000;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** DNS 가 아직 주소를 못 찾은 경우(전파 지연)인지 — 이 오류만 다시 시도합니다. */
+function isDnsLookupError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code ?? "";
+  return code === "ENOTFOUND" || code === "EAI_AGAIN";
 }
 
 /** 네트워크 오류를 화면에 그대로 보여 줄 수 있는 문장으로 바꿉니다. */
@@ -140,6 +154,7 @@ export class RoomClient {
   /**
    * 방 코드 + 비밀번호로 입장합니다.
    * 코드에 담긴 방 식별자와 서버의 방이 다르면(방을 다시 연 경우) 옛 코드로 들어오지 못하게 막습니다.
+   * 주소를 아직 찾지 못한 경우(ENOTFOUND·EAI_AGAIN)에는 2초 간격으로 최대 4회 자동 재시도합니다.
    */
   async join(input: { code: string; password: string; nickname: string; timeoutMs?: number }): Promise<RoomJoinResult> {
     const decoded = decodeRoomCode(input.code);
@@ -150,17 +165,29 @@ export class RoomClient {
       return { ok: false, message: "방 비밀번호를 입력해 주세요." };
     }
     this.address = decoded.address;
-    let response: RawResponse;
-    try {
-      response = await this.request({
-        method: "POST",
-        path: "/api/join",
-        body: { password: input.password, nickname: normalizeNickname(input.nickname, "참가자") },
-        timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS
-      });
-    } catch (error) {
+    let response: RawResponse | null = null;
+    let failure: unknown = null;
+    for (let attempt = 0; attempt <= JOIN_DNS_RETRY_COUNT; attempt += 1) {
+      try {
+        response = await this.request({
+          method: "POST",
+          path: "/api/join",
+          body: { password: input.password, nickname: normalizeNickname(input.nickname, "참가자") },
+          timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS
+        });
+        break;
+      } catch (error) {
+        failure = error;
+        // DNS 전파 지연(ENOTFOUND·EAI_AGAIN)만 잠시 기다렸다가 다시 시도합니다.
+        if (!isDnsLookupError(error) || attempt >= JOIN_DNS_RETRY_COUNT) {
+          break;
+        }
+        await sleep(JOIN_DNS_RETRY_DELAY_MS);
+      }
+    }
+    if (!response) {
       this.address = null;
-      return { ok: false, message: describeNetworkError(error, decoded.address) };
+      return { ok: false, message: describeNetworkError(failure, decoded.address) };
     }
 
     if (response.status !== 200 || response.json.ok !== true) {

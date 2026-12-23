@@ -137,6 +137,9 @@ button:focus:not(:focus-visible) {
 /* ---------- 커스텀 타이틀바 · 메뉴바 ---------- */
 
 .app-titlebar {
+  position: relative;
+  /* 튜토리얼 오버레이(z-index 60)와 스포트라이트 그림자가 타이틀바와 창 버튼을 덮지 않게 위에 둡니다. */
+  z-index: 70;
   flex: 0 0 var(--titlebar-height);
   height: var(--titlebar-height);
   display: flex;
@@ -4323,7 +4326,11 @@ kbd {
 
 .tutorial-overlay {
   position: fixed;
-  inset: 0;
+  /* 상단 커스텀 타이틀바(창 최소화·최대화·닫기 버튼)를 가리지 않고 그 아래부터 덮습니다. */
+  top: var(--titlebar-height);
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 60;
   display: flex;
   flex-direction: column;
@@ -4339,6 +4346,32 @@ kbd {
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+
+/* 튜토리얼 상단 왼쪽의 '에디터로 돌아가기' 버튼 — 항상 보이고 줄어들지 않게 고정합니다. */
+.tutorial-back-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 1px solid var(--accent-line);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.tutorial-back-btn:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.tutorial-top .icon-btn {
+  flex-shrink: 0;
 }
 
 .tutorial-heading {
